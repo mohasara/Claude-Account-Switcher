@@ -30,7 +30,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
@@ -456,12 +456,29 @@ def platform_check():
     die("this platform is not supported. On Windows, use cswap inside WSL.")
 
 
+# Everything Claude Code uses *before* the /login subscription login, per the official
+# "authentication precedence" list (https://code.claude.com/docs/en/authentication).
+OVERRIDE_ENV = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+                "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json"
+
+
 def env_warnings():
-    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
-        warn("CLAUDE_CODE_OAUTH_TOKEN is set in your environment; it overrides the stored login, "
-             "so switching will have no effect until you unset it.")
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        warn("ANTHROPIC_API_KEY is set; Claude Code may use the API key instead of your account login.")
+    hits = [v for v in OVERRIDE_ENV if os.environ.get(v)]
+    if hits:
+        warn("%s %s set in your environment. Claude Code uses %s before your account login,\n"
+             "  so switching accounts has no effect until you unset %s."
+             % (", ".join(hits), "is" if len(hits) == 1 else "are",
+                "it" if len(hits) == 1 else "them", "it" if len(hits) == 1 else "them"))
+    for path in (os.path.join(config_dir(), "settings.json"), MANAGED_SETTINGS):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("apiKeyHelper"):
+            warn("%s sets \"apiKeyHelper\"; Claude Code uses that key before your account login,\n"
+                 "  so switching accounts has no effect while it is set." % path)
 
 
 # ----------------------------------------------------------------------------- switching
@@ -503,13 +520,22 @@ def apply_login(live, token, account, force):
         raise
 
 
-def check_target_expiry(token, label, force):
+def renew_hint(label):
+    return ("start `claude`, run /login and sign in with that same account, exit, then: cswap save %s"
+            % label)
+
+
+def check_target_expiry(token, label):
+    """Logins end on a fixed date (using Claude does not extend them), so warn early."""
     d = days_left(token)
-    if d is not None and d < 0 and not force:
-        die("the saved login for '%s' has expired. Log in to that account with /login, "
-            "then run: cswap save %s" % (label, label))
-    if d is not None and 0 <= d < SOON_DAYS:
-        warn("the login for '%s' expires in %.0f days; using it regularly renews it." % (label, d))
+    if d is None:
+        return
+    if d < 0:
+        warn("the login for '%s' has ended, so Claude will ask you to log in.\n  To renew it: %s"
+             % (label, renew_hint(label)))
+    elif d < SOON_DAYS:
+        warn("the login for '%s' ends in %.0f days (using Claude does not extend it).\n"
+             "  To renew it: %s" % (label, d, renew_hint(label)))
 
 
 # ----------------------------------------------------------------------------- commands
@@ -567,7 +593,7 @@ def cmd_use(args):
                     "  (or use --force; it will still be kept once for `cswap undo`)"
                     % email_of(live.account))
         target = profiles[name]
-        check_target_expiry(target.get(TOKEN_KEY), name, args.force)
+        check_target_expiry(target.get(TOKEN_KEY), name)
         apply_login(live, target[TOKEN_KEY], target.get(ACCOUNT_KEY), args.force)
         ok("switched to '%s' (%s, %s). Now start Claude: claude"
            % (name, email_of(target.get(ACCOUNT_KEY)), plan_of(target[TOKEN_KEY], target.get(ACCOUNT_KEY))))
@@ -600,7 +626,7 @@ def cmd_list(args):
         info("No saved accounts yet. Log in to Claude, exit, then run: cswap save <nickname>")
     else:
         w = max(len(n) for n in profiles)
-        info("  %-*s  %-34s %-10s %s" % (w, "NAME", "EMAIL", "PLAN", "LOGIN VALID"))
+        info("  %-*s  %-34s %-10s %s" % (w, "NAME", "EMAIL", "PLAN", "LOGIN ENDS IN"))
         for n, p in profiles.items():
             active = live.ident is not None and profile_ident(p) == live.ident
             mark = _c("32", "★") if active else " "
@@ -609,6 +635,13 @@ def cmd_list(args):
             plan = plan_of(tok, acc)[:10]
             info("%s %-*s  %-34s %-10s %s" % (mark, w, n, email_of(p.get(ACCOUNT_KEY))[:34], plan,
                                             fmt_days(days_left(tok))))
+        for n, p in profiles.items():
+            active = live.ident is not None and profile_ident(p) == live.ident
+            d = days_left(live.token if active else p.get(TOKEN_KEY))
+            if d is not None and d < SOON_DAYS:
+                warn("'%s' %s. To renew: %s%s" % (
+                    n, "has ended" if d < 0 else "ends in %.0f days" % d,
+                    "" if active else "cswap use %s, then " % n, renew_hint(n)))
     _live_notes(live, profiles)
 
 
@@ -630,7 +663,7 @@ def cmd_status(args):
     profiles = load_profiles() if os.path.isdir(store_dir()) else {}
     if live.logged_in:
         name = find_by_ident(profiles, live.ident)
-        info("Active: %s  %s  [%s]  (login valid: %s)"
+        info("Active: %s  %s  [%s]  (login ends in: %s)"
              % (_c("1", name) if name else "(unsaved)", email_of(live.account),
                 plan_of(live.token, live.account), fmt_days(days_left(live.token))))
     _live_notes(live, profiles)
@@ -743,7 +776,9 @@ notes:
   * Sessions, history, settings and connector logins are shared by all accounts.
   * Saved logins live in ~/.local/share/cswap (only you can read them). Never share them.
   * Exit all Claude sessions before `cswap use`, or they will write the old login back.
-  * A login that is not used for about 30 days expires; then /login once and `cswap save` again.
+  * Each login ends on a fixed date (about a month after you log in; using Claude does NOT
+    extend it). `cswap list` shows when. To renew one: cswap use <nickname>, start claude,
+    /login with that same account, exit, then: cswap save <nickname>
 """
 
 
@@ -768,7 +803,7 @@ def build_parser():
     sp = add("use", "switch to a saved account (exit Claude first)", cmd_use, ["switch"])
     sp.add_argument("nickname")
     sp.add_argument("-f", "--force", action="store_true",
-                    help="skip safety checks (Claude running, current login unsaved, expired login)")
+                    help="skip safety checks (Claude running, current login unsaved)")
 
     add("list", "list saved accounts (★ = active)", cmd_list, ["ls"])
     add("status", "show which account is active", cmd_status)

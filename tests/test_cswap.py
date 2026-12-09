@@ -167,8 +167,12 @@ def main():
         e.login("dave", days=-1)
         e.run("save", "old")
         e.login("bob")
+        r = e.run("list")
+        check("'old' has ended" in r.stderr and "cswap save old" in r.stderr, "list shows renew hint for ended login")
         r = e.run("use", "old")
-        check(r.returncode != 0 and "expired" in r.stderr, "expired login refused")
+        check(r.returncode == 0 and "has ended" in r.stderr and "/login" in r.stderr,
+              "switching to an ended login works and explains how to renew")
+        e.login("bob")
 
         print("file safety")
         os.chmod(pf, 0o644)
@@ -231,6 +235,17 @@ def main():
         check(e.run("remove", "lab").returncode != 0, "remove without -y on non-tty refused")
         check(e.run("remove", "lab", "-y").returncode == 0, "remove -y")
         check(not os.path.exists(lab), "profile deleted")
+
+        print("override warnings")
+        for var in ("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN"):
+            env = {"HOME": e.home, "PATH": "/usr/bin:/bin", "CSWAP_PROC_ROOT": e.proc, "NO_COLOR": "1", var: "1"}
+            r = subprocess.run([sys.executable, CSWAP, "status"], env=env, capture_output=True, text=True)
+            check(var in r.stderr and "no effect" in r.stderr, "warns about %s" % var)
+        with open(os.path.join(e.home, ".claude", "settings.json"), "w") as f:
+            json.dump({"apiKeyHelper": "/bin/echo"}, f)
+        r = e.run("status")
+        check("apiKeyHelper" in r.stderr, "warns about apiKeyHelper in settings.json")
+        os.unlink(os.path.join(e.home, ".claude", "settings.json"))
 
         print("help / install")
         check(e.run("help").returncode == 0 and "quick start" in ALL_OUTPUT[-1], "help")

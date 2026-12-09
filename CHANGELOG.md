@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.0 — 2026-12-09
+
+- **Login end dates.** Claude logins end on a fixed date, and using Claude does not extend them (per the official docs). `cswap list` now shows when each login ends, warns 5 days ahead, and prints exact renew steps. Switching to an ended login is allowed, with instructions to renew it.
+- **More override warnings.** cswap now warns about everything Claude Code uses before the `/login` account, per the official precedence list: `CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `apiKeyHelper` (user or managed settings) and `CLAUDE_CODE_OAUTH_TOKEN`.
+- README: new "Alternatives" section comparing cswap with the official `CLAUDE_CONFIG_DIR` method, and new FAQ entries.
+
 ## v1.1.0 — 2026-12-09
 
 - Plan names follow Claude's current naming: **Pro, Max, Ultra** (Max 20x is now Ultra). cswap shows the plan name Claude itself reports, so future renames appear automatically; older Claude Code versions fall back to the raw plan fields.

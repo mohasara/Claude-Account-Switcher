@@ -17,7 +17,7 @@
 
 ```console
 $ cswap list
-  NAME      EMAIL                              PLAN       LOGIN VALID
+  NAME      EMAIL                              PLAN       LOGIN ENDS IN
 ★ personal  me@example.com                     Pro        29 days
   work      me@company.com                     Ultra      27 days
 
@@ -40,6 +40,7 @@ $ cswap use work
 - [How it works](#how-it-works)
 - [Security](#security)
 - [FAQ and troubleshooting](#faq-and-troubleshooting)
+- [Alternatives](#alternatives)
 - [Uninstall](#uninstall)
 - [Development](#development)
 - [Terms and disclaimer](#terms-and-disclaimer)
@@ -58,7 +59,9 @@ If you use more than one Claude account in Claude Code (for example a personal o
 - 👥 **Any number of accounts**, each with your own nickname (`work`, `personal`, `client-x` …)
 - ⚡ **One command to switch**: `cswap use work`
 - 🗂️ **Everything else stays shared**: sessions, history, `CLAUDE.md`, settings, MCP/connector logins
-- 🔄 **Keeps saved logins fresh**: Claude renews tokens as you work, and cswap saves the newest copy each time you switch away
+- 🔄 **Keeps saved logins up to date**: Claude refreshes its tokens as you work, and cswap saves the newest copy each time you switch away
+- ⏰ **Shows when each login ends** and tells you how to renew it before it does
+- 🏷️ **Current plan names**: Pro, Max, Ultra, as Claude reports them
 - 🛡️ **Safe by design**: atomic writes, refuses to run while Claude is open, private file permissions, never prints a token
 - 🌐 **No network access at all**: it only rearranges files on your own computer
 - 📦 **One file**, Python standard library only, nothing to `pip install`
@@ -162,7 +165,7 @@ claude
 | Flag | Used with | Meaning |
 |---|---|---|
 | `-f`, `--force` | `save` | Overwrite a nickname that currently holds a *different* account |
-| `-f`, `--force` | `use`, `undo` | Skip safety checks (Claude running, current login not saved, expired login). Use only if you're sure. |
+| `-f`, `--force` | `use`, `undo` | Skip safety checks (Claude running, current login not saved). Use only if you're sure. |
 | `-y`, `--yes` | `remove`, `uninstall --purge` | Don't ask for confirmation |
 | `-h`, `--help` | everywhere | Help |
 | `-V`, `--version` | `cswap` | Show the version |
@@ -235,9 +238,17 @@ cswap won't switch away from a login it doesn't have a copy of, because that log
 </details>
 
 <details>
-<summary><b>"the saved login … has expired"</b></summary>
+<summary><b>When does a login end, and how do I renew it?</b></summary>
 
-A login that isn't used for about 30 days expires (`cswap list` shows how long each one has left). Start `claude`, `/login` with that account, exit, then `cswap save <same-nickname>`. Using each account now and then keeps it renewed.
+Every claude.ai login ends on a fixed date, about a month after you logged in. Per the [Claude Code docs](https://code.claude.com/docs/en/authentication): *"Using Claude Code doesn't extend the login."* `cswap list` shows how long each saved login has left, and warns you 5 days before one ends.
+
+To renew one (it works even after it has ended):
+
+```bash
+cswap use work      # switch to it (exit Claude first)
+claude              # then type /login and sign in with that SAME account, then exit
+cswap save work     # store the new login under the same nickname
+```
 </details>
 
 <details>
@@ -253,9 +264,15 @@ Mostly fine. The account you `/login`'d **into** is handled: if it's saved, cswa
 </details>
 
 <details>
-<summary><b>I set <code>CLAUDE_CODE_OAUTH_TOKEN</code> or <code>ANTHROPIC_API_KEY</code></b></summary>
+<summary><b>Switching has no effect: Claude still uses another login or an API key</b></summary>
 
-These override the stored login, so switching has no effect while they're set. cswap warns you about this.
+Claude Code uses these **before** your `/login` account ([official precedence list](https://code.claude.com/docs/en/authentication)): `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` / `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, an `apiKeyHelper` setting, and `CLAUDE_CODE_OAUTH_TOKEN`. While any of them is set, switching accounts has no effect. cswap warns you when it finds one. You can also check with `claude auth status`.
+</details>
+
+<details>
+<summary><b>Claude asks about a "different account" when I resume a conversation</b></summary>
+
+Newer Claude Code versions ask before continuing a conversation that was started on another account or organization. That's expected after a switch. Pick the option that suits you, for example continuing in a copy.
 </details>
 
 <details>
@@ -275,6 +292,18 @@ Windows: use it inside **WSL**. macOS: not supported yet (the login is in the Ke
 
 `cswap undo` restores the previous login. If all else fails, `/login` in Claude Code always works.
 </details>
+
+## Alternatives
+
+Claude Code has an [official way to use several accounts](https://code.claude.com/docs/en/authentication): give each account its own config folder with `CLAUDE_CONFIG_DIR`, for example `alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'`.
+
+| | Official `CLAUDE_CONFIG_DIR` | cswap |
+|---|---|---|
+| Run two accounts **at the same time** | ✅ | ❌ (one at a time) |
+| Sessions, history, settings, plugins, connector logins | separate for each account | **shared** by all accounts |
+| How you switch | a different command or alias | `cswap use <nickname>` |
+
+Pick the official way if you want both accounts open at once. Pick cswap if you want one setup and one history and just change which account it uses.
 
 ## Uninstall
 
@@ -299,7 +328,7 @@ Bug reports and ideas are welcome via [issues](https://github.com/mohasara/claud
 
 cswap is an **unofficial** community tool. It is **not affiliated with, endorsed by, or supported by Anthropic**. "Claude" and "Claude Code" are Anthropic's trademarks.
 
-It is meant for switching between **your own** accounts on **your own** computer. Make sure your use follows [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms). In particular, never share your login or saved profiles with anyone else.
+It is meant for switching between **your own** accounts on **your own** computer. Make sure your use follows [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms) and Claude Code's [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) page. In particular, never share your login or saved profiles with anyone else.
 
 ## License
 
