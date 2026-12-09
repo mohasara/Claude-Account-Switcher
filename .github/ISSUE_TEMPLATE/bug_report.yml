@@ -10,7 +10,7 @@ body:
         or anything in `~/.local/share/cswap/`. They contain your login. cswap's own output
         never shows tokens, so pasting cswap's output is safe.
 
-        Security problem? Use [private reporting](https://github.com/mohasara/claude-account-switcher/security/advisories/new) instead.
+        Security problem? Use [private reporting](https://github.com/mohasara/Claude-Account-Switcher/security/advisories/new) instead.
   - type: textarea
     id: what
     attributes:

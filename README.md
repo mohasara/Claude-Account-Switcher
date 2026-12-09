@@ -4,10 +4,10 @@
 
 **Switch between multiple Claude Code accounts with one command, without logging in again each time.**
 
-[![Download cswap](https://img.shields.io/badge/⬇_Download-cswap-D97757?style=for-the-badge)](https://github.com/mohasara/claude-account-switcher/releases/latest/download/cswap)
+[![Download cswap](https://img.shields.io/badge/⬇_Download-cswap-D97757?style=for-the-badge)](https://github.com/mohasara/Claude-Account-Switcher/releases/latest/download/cswap)
 
-[![Tests](https://github.com/mohasara/claude-account-switcher/actions/workflows/tests.yml/badge.svg)](https://github.com/mohasara/claude-account-switcher/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/mohasara/claude-account-switcher?color=blue)](https://github.com/mohasara/claude-account-switcher/releases/latest)
+[![Tests](https://github.com/mohasara/Claude-Account-Switcher/actions/workflows/tests.yml/badge.svg)](https://github.com/mohasara/Claude-Account-Switcher/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/mohasara/Claude-Account-Switcher?color=blue)](https://github.com/mohasara/Claude-Account-Switcher/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20WSL-lightgrey?logo=linux&logoColor=white)
@@ -25,7 +25,7 @@ $ cswap use work
 ✔ switched to 'work' (me@company.com, Ultra). Now start Claude: claude
 ```
 
-> **Status: early release.** It's covered by an automated test suite (fake accounts, fake home folder). Testing on real accounts is in progress. If something doesn't work for you, `cswap undo` or a normal `/login` always gets you back. Please [open an issue](https://github.com/mohasara/claude-account-switcher/issues).
+> **Status: early release.** It's covered by an automated test suite (fake accounts, fake home folder). Testing on real accounts is in progress. If something doesn't work for you, `cswap undo` or a normal `/login` always gets you back. Please [open an issue](https://github.com/mohasara/Claude-Account-Switcher/issues).
 
 ---
 
@@ -81,14 +81,14 @@ If you use more than one Claude account in Claude Code (for example a personal o
 ### Option 1: one line (recommended)
 
 ```bash
-mkdir -p ~/.local/bin && curl -fsSL https://github.com/mohasara/claude-account-switcher/releases/latest/download/cswap -o ~/.local/bin/cswap && chmod +x ~/.local/bin/cswap
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/mohasara/Claude-Account-Switcher/releases/latest/download/cswap -o ~/.local/bin/cswap && chmod +x ~/.local/bin/cswap
 ```
 
 This only **downloads** the file, it doesn't run anything. You can open `~/.local/bin/cswap` and read it before using it.
 
 ### Option 2: download button
 
-Click **[⬇ Download cswap](https://github.com/mohasara/claude-account-switcher/releases/latest/download/cswap)**, then:
+Click **[⬇ Download cswap](https://github.com/mohasara/Claude-Account-Switcher/releases/latest/download/cswap)**, then:
 
 ```bash
 cd ~/Downloads
@@ -99,8 +99,8 @@ chmod +x cswap
 ### Option 3: git clone
 
 ```bash
-git clone https://github.com/mohasara/claude-account-switcher.git
-cd claude-account-switcher
+git clone https://github.com/mohasara/Claude-Account-Switcher.git
+cd Claude-Account-Switcher
 ./cswap install
 ```
 
@@ -109,7 +109,7 @@ cd claude-account-switcher
 Each release has a `SHA256SUMS` file:
 
 ```bash
-cd ~/.local/bin && curl -fsSL https://github.com/mohasara/claude-account-switcher/releases/latest/download/SHA256SUMS | sha256sum -c -
+cd ~/.local/bin && curl -fsSL https://github.com/mohasara/Claude-Account-Switcher/releases/latest/download/SHA256SUMS | sha256sum -c -
 ```
 
 > **`cswap: command not found`?** `~/.local/bin` is not on your PATH. Add this line to `~/.bashrc` or `~/.zshrc` and open a new terminal:
@@ -159,9 +159,10 @@ With three or more accounts, `cswap use` shows a menu (pick by number or name, E
 | `cswap use` | **Two** saved accounts: flip to the other one. **More**: pick from a menu |
 | `cswap use -` | Go back to the previous account (like `cd -`) |
 | `cswap list` | List saved accounts, ★ = active, with how long each login stays valid (alias: `ls`) |
-| `cswap status` | Show the active account and its plan, and whether Claude is running |
+| `cswap status` | Show the active account and its plan, and whether Claude is running (alias: `current`) |
 | `cswap sync` | Store the current login in its saved account right now (normally automatic) |
-| `cswap remove <nickname>` | Delete a saved account; the live login is not touched (alias: `rm`) |
+| `cswap rename <old> <new>` | Rename a saved account, active or not (alias: `mv`) |
+| `cswap remove <nickname>` | Delete a saved account; the live login is not touched (aliases: `rm`, `delete`) |
 | `cswap undo` | Go back to the login that was active before the last switch (run it twice to toggle) |
 | `cswap install` | Copy cswap to `~/.local/bin` |
 | `cswap uninstall [--purge]` | Remove it from `~/.local/bin` (`--purge` also deletes saved accounts) |
@@ -331,7 +332,7 @@ python3 tests/test_cswap.py
 
 The tests run entirely inside a temporary fake home folder with fake tokens, so they never touch your real login. GitHub Actions runs them automatically on Python 3.8 to 3.14, both as root and as a normal user, on every push and pull request.
 
-Bug reports and ideas are welcome via [issues](https://github.com/mohasara/claude-account-switcher/issues/new/choose). Never paste tokens or login files.
+Bug reports and ideas are welcome via [issues](https://github.com/mohasara/Claude-Account-Switcher/issues/new/choose). Never paste tokens or login files.
 
 ## Terms and disclaimer
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.0 — 2026-12-09
+
+- **`cswap rename <old> <new>`** (alias `mv`) renames any saved account, including ones that aren't active.
+- New aliases following common CLI conventions: `current` for `status` (like nvm), `delete` for `remove`.
+- The repository is now named **Claude-Account-Switcher**. Old links redirect automatically.
+
 ## v1.5.0 — 2026-12-09
 
 - **Account menu.** With three or more saved accounts, `cswap use` without a nickname shows a numbered menu (pick by number or name; Enter cancels). It's also used when the active login isn't one of your two saved accounts. Scripts without a terminal still get a clear error instead of a prompt.

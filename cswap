@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # cswap - switch between multiple Claude Code accounts without logging in again.
-# https://github.com/mohasara/claude-account-switcher
+# https://github.com/mohasara/Claude-Account-Switcher
 # Copyright (C) 2026 mohasara
 #
 # This program is free software: you can redistribute it and/or modify it under the
@@ -30,7 +30,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
@@ -586,7 +586,7 @@ def cmd_save(args):
         other = find_by_ident(profiles, ident)
         if other and other != name:
             die("this account (%s) is already saved as '%s'.\n"
-                "  To rename it: cswap remove %s && cswap save %s"
+                "  To rename it: cswap rename %s %s"
                 % (email_of(live.account), other, other, name))
         existing = profiles.get(name)
         if existing and profile_ident(existing) != ident and not args.force:
@@ -758,6 +758,25 @@ def cmd_sync(args):
     ok("'%s' is up to date (login ends in %s)" % (name, fmt_days(days_left(live.token))))
 
 
+def cmd_rename(args):
+    old, new = args.old, args.new
+    check_name(old)
+    check_name(new)
+    if old == new:
+        die("the old and new nicknames are the same")
+    with Lock():
+        profiles = load_profiles()
+        if old not in profiles:
+            die("no saved account named '%s'. Saved: %s" % (old, ", ".join(profiles) or "none"))
+        if os.path.lexists(profile_path(new)):
+            die("'%s' already exists; pick another name, or remove it first: cswap remove %s" % (new, new))
+        p = dict(profiles[old])
+        p["name"] = new
+        write_private_json(profile_path(new), p)  # write the new file first, then remove the old one
+        os.unlink(profile_path(old))
+        ok("renamed '%s' to '%s' (%s)" % (old, new, email_of(p.get(ACCOUNT_KEY))))
+
+
 def cmd_remove(args):
     name = args.nickname
     check_name(name)
@@ -895,10 +914,15 @@ def build_parser():
                     help="skip safety checks (Claude running, current login unsaved)")
 
     add("list", "list saved accounts (★ = active)", cmd_list, ["ls"])
-    add("status", "show which account is active", cmd_status)
+    add("status", "show which account is active", cmd_status, ["current"])
     add("sync", "store the current login in its saved account now (also done automatically)", cmd_sync)
 
-    sp = add("remove", "delete a saved account (the live login is not touched)", cmd_remove, ["rm"])
+    sp = add("rename", "rename a saved account", cmd_rename, ["mv"])
+    sp.add_argument("old", help="current nickname")
+    sp.add_argument("new", help="new nickname")
+
+    sp = add("remove", "delete a saved account (the live login is not touched)", cmd_remove,
+             ["rm", "delete"])
     sp.add_argument("nickname")
     sp.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
 

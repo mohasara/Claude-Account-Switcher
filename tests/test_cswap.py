@@ -275,9 +275,26 @@ def main():
         r = e.run("status")
         check("[Max]" in r.stdout, "status shows plan")
 
+        print("rename / aliases")
+        before = e.read(os.path.join(e.store, "profiles", "lab.json"))
+        r = e.run("rename", "lab", "science")
+        check(r.returncode == 0 and not os.path.exists(os.path.join(e.store, "profiles", "lab.json")),
+              "rename removes the old name")
+        newp = e.read(os.path.join(e.store, "profiles", "science.json"))
+        check(newp["claudeAiOauth"] == before["claudeAiOauth"] and newp["name"] == "science", "rename keeps the login")
+        check(stat.S_IMODE(os.stat(os.path.join(e.store, "profiles", "science.json")).st_mode) == 0o600,
+              "renamed profile is 600")
+        check(e.run("mv", "science", "work").returncode != 0, "rename onto an existing name refused")
+        check(e.run("rename", "nope", "x").returncode != 0, "rename of unknown name refused")
+        check(e.run("rename", "science", "../x").returncode != 0, "rename to a bad name refused")
+        check(e.run("mv", "science", "lab").returncode == 0, "mv alias works")
+        check(e.run("current").returncode == 0, "current alias works")
+        r = e.run("save", "dup")  # live = bob, saved as 'home'
+        check(r.returncode != 0 and "cswap rename home dup" in r.stderr, "duplicate-save hint suggests rename")
+
         print("remove")
         check(e.run("remove", "lab").returncode != 0, "remove without -y on non-tty refused")
-        check(e.run("remove", "lab", "-y").returncode == 0, "remove -y")
+        check(e.run("delete", "lab", "-y").returncode == 0, "remove -y (via delete alias)")
         check(not os.path.exists(lab), "profile deleted")
 
         print("override warnings")

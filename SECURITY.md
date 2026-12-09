@@ -15,7 +15,7 @@ cswap makes **no network connections**, runs no other programs, and never prints
 ## Reporting a vulnerability
 
 Please **do not** open a public issue for security problems. Use GitHub's private
-[Report a vulnerability](https://github.com/mohasara/claude-account-switcher/security/advisories/new)
+[Report a vulnerability](https://github.com/mohasara/Claude-Account-Switcher/security/advisories/new)
 form instead.
 
 **Never paste real tokens or the contents of `.credentials.json` or the profiles in any report.**
