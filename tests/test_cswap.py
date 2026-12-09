@@ -277,6 +277,33 @@ def main():
         check("apiKeyHelper" in r.stderr, "warns about apiKeyHelper in settings.json")
         os.unlink(os.path.join(e.home, ".claude", "settings.json"))
 
+        print("use without nickname (toggle)")
+        f = Env()
+        try:
+            r = f.run("use")
+            check(r.returncode != 0 and "two saved accounts" in r.stderr, "toggle needs two accounts")
+            tA, aA = f.login("ann")
+            f.run("save", "one")
+            r = f.run("use")
+            check(r.returncode != 0 and "you have 1" in r.stderr, "toggle with one account refused")
+            tB, aB = f.login("ben")
+            f.run("save", "two")
+            r = f.run("use")
+            check(r.returncode == 0 and f.read(f.cfg)["oauthAccount"] == aA, "cswap use toggles two -> one")
+            r = f.run("switch")
+            check(r.returncode == 0 and f.read(f.cfg)["oauthAccount"] == aB, "cswap switch toggles back one -> two")
+            f.login("cat")  # an unsaved third login is live
+            r = f.run("use")
+            check(r.returncode != 0 and "can't tell" in r.stderr and f.read(f.cfg)["oauthAccount"]["emailAddress"] == "cat@example.com",
+                  "toggle refuses when the live account is not one of the two")
+            f.run("save", "three")
+            r = f.run("use")
+            check(r.returncode != 0 and "you have 3" in r.stderr and "one, three, two" in r.stderr,
+                  "toggle with three accounts asks which one")
+            check(f.run("use", "one").returncode == 0, "named use still works with three accounts")
+        finally:
+            shutil.rmtree(f.home, ignore_errors=True)
+
         print("help / install")
         check(e.run("help").returncode == 0 and "quick start" in ALL_OUTPUT[-1], "help")
         check(e.run("use", "-h").returncode == 0, "use -h")

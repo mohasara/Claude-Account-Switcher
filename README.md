@@ -57,7 +57,7 @@ If you use more than one Claude account in Claude Code (for example a personal o
 ## Features
 
 - 👥 **Any number of accounts**, each with your own nickname (`work`, `personal`, `client-x` …)
-- ⚡ **One command to switch**: `cswap use work`
+- ⚡ **One command to switch**: `cswap use work`, or just `cswap use` to flip between two accounts
 - 🗂️ **Everything else stays shared**: sessions, history, `CLAUDE.md`, settings, MCP/connector logins
 - 🔄 **Saves new logins by itself**: when Claude refreshes its tokens or you renew a login with `/login`, cswap stores the newest copy automatically, on every `cswap` command
 - ⏰ **Shows when each login ends** and tells you how to renew it before it does
@@ -141,6 +141,12 @@ cswap use work
 claude
 ```
 
+Have exactly two accounts? Then you don't even need the name. `cswap use` on its own switches to the other one:
+
+```bash
+cswap use     # personal → work, run it again: work → personal
+```
+
 ## Commands
 
 | Command | What it does |
@@ -148,6 +154,7 @@ claude
 | `cswap` | Show the active account and a hint |
 | `cswap save <nickname>` | Save the account that is logged in now (alias: `add`) |
 | `cswap use <nickname>` | Switch to a saved account (alias: `switch`) |
+| `cswap use` | With exactly **two** saved accounts: switch to the other one |
 | `cswap list` | List saved accounts, ★ = active, with how long each login stays valid (alias: `ls`) |
 | `cswap status` | Show the active account and its plan, and whether Claude is running |
 | `cswap sync` | Store the current login in its saved account right now (normally automatic) |

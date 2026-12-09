@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.4.0 — 2026-12-09
+
+- **`cswap use` without a nickname** switches to the other account when you have exactly two saved accounts (`cswap switch` works too). With more accounts, or when the active login isn't one of the two, it asks you to name the account instead of guessing.
+
 ## v1.3.0 — 2026-12-09
 
 - **Automatic saving.** Every `cswap` command (`list`, `status`, `use` …) now stores the current login in its saved account by itself. After renewing a login with `/login` there's nothing more to do: `cswap list` shows the new end date right away. It only ever updates an account you already saved, never Claude's own files, and skips the update if Claude's login files disagree.

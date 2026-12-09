@@ -30,7 +30,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
@@ -600,11 +600,30 @@ def cmd_save(args):
     env_warnings()
 
 
+def pick_other_account(live, profiles):
+    """`cswap use` with no nickname: with exactly two saved accounts, pick the one not active now."""
+    names = list(profiles)
+    if len(names) < 2:
+        die("`cswap use` without a nickname needs two saved accounts (you have %d).\n"
+            "  Save another: in Claude run /login with it, exit, then: cswap save <nickname>" % len(names))
+    if len(names) > 2:
+        die("you have %d saved accounts, so say which one: cswap use <nickname>\n  Saved: %s"
+            % (len(names), ", ".join(names)))
+    current = find_by_ident(profiles, live.ident) if live.logged_in and live.consistent else None
+    if current is None:
+        die("the account logged in now isn't one of your two saved accounts, so cswap can't tell\n"
+            "  which is 'the other'. Say which one: cswap use <nickname>  (saved: %s)" % ", ".join(names))
+    return names[1] if names[0] == current else names[0]
+
+
 def cmd_use(args):
     name = args.nickname
-    check_name(name)
+    if name is not None:
+        check_name(name)
     with Lock():
         profiles = load_profiles()
+        if name is None:
+            name = pick_other_account(Live(), profiles)
         if name not in profiles:
             die("no saved account named '%s'. Saved: %s"
                 % (name, ", ".join(profiles) or "none (run: cswap save <nickname>)"))
@@ -811,6 +830,7 @@ quick start:
   3. To switch later: exit every Claude session, then:
        cswap use work        (or: cswap use personal)
        claude
+     With exactly two saved accounts, just `cswap use` switches to the other one.
 
 notes:
   * Sessions, history, settings and connector logins are shared by all accounts.
@@ -840,8 +860,10 @@ def build_parser():
     sp.add_argument("-f", "--force", action="store_true",
                     help="overwrite a nickname that holds a different account")
 
-    sp = add("use", "switch to a saved account (exit Claude first)", cmd_use, ["switch"])
-    sp.add_argument("nickname")
+    sp = add("use", "switch to a saved account (exit Claude first); with exactly two saved "
+                    "accounts, `cswap use` alone switches to the other one", cmd_use, ["switch"])
+    sp.add_argument("nickname", nargs="?",
+                    help="account to switch to (optional when you have exactly two saved accounts)")
     sp.add_argument("-f", "--force", action="store_true",
                     help="skip safety checks (Claude running, current login unsaved)")
 
