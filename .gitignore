@@ -1,0 +1,9 @@
+# Never commit login data
+*.json
+profiles/
+backups/
+.credentials*
+# Python / editor junk
+__pycache__/
+*.pyc
+.DS_Store

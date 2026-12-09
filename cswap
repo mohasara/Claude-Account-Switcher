@@ -1,0 +1,810 @@
+#!/usr/bin/env python3
+# cswap - switch between multiple Claude Code accounts without logging in again.
+# https://github.com/mohasara/claude-account-switcher
+# Copyright (C) 2026 mohasara
+#
+# This program is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software Foundation,
+# either version 3 of the License, or (at your option) any later version.
+# It is distributed WITHOUT ANY WARRANTY; see the GNU GPL v3 (LICENSE file or
+# <https://www.gnu.org/licenses/>) for details.
+#
+# Unofficial; not affiliated with Anthropic.
+#
+# What it touches (and nothing else):
+#   <config>/.credentials.json  -> only the "claudeAiOauth" key
+#   <config or ~>/.claude.json  -> only the "oauthAccount" key
+# Saved accounts live in ~/.local/share/cswap (folder 700, files 600).
+# This program makes no network connections and never prints tokens.
+
+import argparse
+import copy
+import datetime
+import fcntl
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import time
+
+VERSION = "1.0.0"
+CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
+NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+TOKEN_KEY = "claudeAiOauth"
+ACCOUNT_KEY = "oauthAccount"
+SOON_DAYS = 5
+
+
+# ----------------------------------------------------------------------------- output
+
+def _c(code, text):
+    if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
+        return "\033[%sm%s\033[0m" % (code, text)
+    return text
+
+
+def info(msg):
+    print(msg)
+
+
+def ok(msg):
+    print(_c("32", "✔ ") + msg)
+
+
+def warn(msg):
+    sys.stdout.flush()
+    print(_c("33", "! ") + msg, file=sys.stderr)
+
+
+class CswapError(Exception):
+    pass
+
+
+def die(msg):
+    raise CswapError(msg)
+
+
+# ----------------------------------------------------------------------------- paths
+
+def home():
+    return os.path.expanduser("~")
+
+
+def config_dir():
+    d = os.environ.get("CLAUDE_CONFIG_DIR")
+    return os.path.expanduser(d) if d else os.path.join(home(), ".claude")
+
+
+def credentials_path():
+    return os.path.join(config_dir(), ".credentials.json")
+
+
+def global_config_path():
+    d = os.environ.get("CLAUDE_CONFIG_DIR")
+    return os.path.join(os.path.expanduser(d) if d else home(), ".claude.json")
+
+
+def store_dir():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(home(), ".local", "share")
+    return os.path.join(base, "cswap")
+
+
+def profiles_dir():
+    return os.path.join(store_dir(), "profiles")
+
+
+def backup_path():
+    return os.path.join(store_dir(), "backups", "last.json")
+
+
+def profile_path(name):
+    check_name(name)
+    return os.path.join(profiles_dir(), name + ".json")
+
+
+def install_path():
+    return os.path.join(home(), ".local", "bin", "cswap")
+
+
+def check_name(name):
+    if not NAME_RE.match(name or ""):
+        die("invalid nickname '%s': use 1-32 letters, digits, '-' or '_'" % name)
+
+
+# ----------------------------------------------------------------------------- safe file I/O
+
+def secure_dir(path):
+    """Create (if needed) a private directory owned by us; tighten loose permissions."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        die("%s must be a real directory (not a symlink)" % path)
+    if st.st_uid != os.getuid():
+        die("%s is owned by another user; refusing to use it" % path)
+    if st.st_mode & 0o077:
+        os.chmod(path, 0o700)
+        warn("tightened permissions on %s to 700" % path)
+
+
+def ensure_store():
+    secure_dir(store_dir())
+    secure_dir(profiles_dir())
+    secure_dir(os.path.dirname(backup_path()))
+
+
+def read_private_json(path):
+    """Read one of OUR files: no symlinks, must be ours, permissions forced to 600."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        die("cannot open %s safely (%s)" % (path, e.strerror or e))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            die("%s is not a regular file" % path)
+        if st.st_uid != os.getuid():
+            die("%s is owned by another user; refusing to use it" % path)
+        if st.st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+            warn("tightened permissions on %s to 600" % path)
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            fd = None
+            text = f.read()
+    finally:
+        if fd is not None:
+            os.close(fd)
+    try:
+        return json.loads(text)
+    except ValueError:
+        die("%s is not valid JSON (contents not shown for safety)" % path)
+
+
+def read_live_json(path, required=True):
+    """Read one of Claude Code's files. Returns (data, stat) or (None, None)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if required:
+            die("%s not found. Is Claude Code installed and logged in?" % path)
+        return None, None
+    if stat.S_ISLNK(st.st_mode):
+        die("%s is a symlink; cswap refuses to edit symlinked login files" % path)
+    if not stat.S_ISREG(st.st_mode):
+        die("%s is not a regular file" % path)
+    if st.st_uid != os.getuid():
+        die("%s is owned by another user" % path)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        die("cannot read %s (%s)" % (path, e.strerror or e))
+    try:
+        data = json.loads(text)
+    except ValueError:
+        die("%s is not valid JSON (contents not shown for safety)" % path)
+    if not isinstance(data, dict):
+        die("%s has an unexpected format" % path)
+    return data, st
+
+
+def atomic_write_json(path, data, expect_stat=None):
+    """Write JSON atomically with mode 600: temp file in same dir -> fsync -> rename -> verify."""
+    directory = os.path.dirname(path) or "."
+    if expect_stat is not None:
+        try:
+            now = os.lstat(path)
+        except FileNotFoundError:
+            now = None
+        if now is None or (now.st_mtime_ns, now.st_size, now.st_ino) != (
+                expect_stat.st_mtime_ns, expect_stat.st_size, expect_stat.st_ino):
+            die("%s changed while cswap was working (is Claude or an editor open?). "
+                "Nothing was switched; close it and try again." % path)
+    text = json.dumps(data, indent=2) + "\n"  # ASCII-escaped: safe even for odd unicode in the file
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".cswap-", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        tmp = None
+        dfd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        if tmp is not None and os.path.exists(tmp):
+            os.unlink(tmp)
+    with open(path, "r", encoding="utf-8") as f:
+        if json.load(f) != data:
+            die("verification failed after writing %s" % path)
+
+
+def write_private_json(path, data):
+    p = os.path.realpath(os.path.dirname(path))
+    s = os.path.realpath(store_dir())
+    if os.path.commonpath([p, s]) != s:
+        die("internal error: refusing to write outside the cswap store")
+    if os.path.islink(path):
+        die("%s is a symlink; refusing to write" % path)
+    atomic_write_json(path, data)
+
+
+class Lock:
+    def __enter__(self):
+        ensure_store()
+        path = os.path.join(store_dir(), ".lock")
+        self.fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.fd)
+            die("another cswap command is running; try again in a moment")
+        return self
+
+    def __exit__(self, *a):
+        fcntl.flock(self.fd, fcntl.LOCK_UN)
+        os.close(self.fd)
+
+
+# ----------------------------------------------------------------------------- Claude state
+
+def running_claude_pids():
+    """PIDs of running Claude Code processes (exact process-name / binary match, not substrings)."""
+    root = os.environ.get("CSWAP_PROC_ROOT", "/proc")
+    me = os.getpid()
+    found = []
+    try:
+        entries = os.listdir(root)
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.isdigit() or int(entry) == me:
+            continue
+        base = os.path.join(root, entry)
+        try:
+            if os.stat(base).st_uid != os.getuid():
+                continue  # other users' Claude doesn't use our files
+        except OSError:
+            continue
+        try:
+            with open(os.path.join(base, "comm"), "r") as f:
+                comm = f.read().strip()
+        except OSError:
+            continue
+        hit = comm == "claude"
+        if not hit:
+            try:
+                exe = os.readlink(os.path.join(base, "exe"))
+                hit = "/claude/versions/" in exe
+            except OSError:
+                pass
+        if not hit and comm in ("node", "bun"):
+            try:
+                with open(os.path.join(base, "cmdline"), "rb") as f:
+                    args = f.read().split(b"\0")
+                hit = any(b"@anthropic-ai/claude-code/" in a for a in args[1:3])
+            except OSError:
+                pass
+        if hit:
+            found.append(int(entry))
+    return sorted(found)
+
+
+def identity(token, account):
+    """(accountUuid, organizationUuid) that identifies a login.
+    The token's own ids win; the account profile is only a fallback for older token formats."""
+    token = token or {}
+    account = account or {}
+    if token.get("accountUuid"):
+        return (token.get("accountUuid"), token.get("organizationUuid"))
+    if account.get("accountUuid"):
+        return (account.get("accountUuid"), account.get("organizationUuid"))
+    return None
+
+
+def consistent(token, account):
+    """False when the token and the account profile clearly belong to different logins."""
+    token = token or {}
+    account = account or {}
+    for k in ("accountUuid", "organizationUuid"):
+        if token.get(k) and account.get(k) and token.get(k) != account.get(k):
+            return False
+    return True
+
+
+MISMATCH_MSG = ("Claude's two login files disagree (the token and the account info belong to\n"
+                "  different accounts). Start `claude`, run /login, exit, then try again.")
+
+
+class Live:
+    def __init__(self):
+        self.creds, self.creds_stat = read_live_json(credentials_path(), required=False)
+        self.cfg, self.cfg_stat = read_live_json(global_config_path(), required=False)
+        self.token = (self.creds or {}).get(TOKEN_KEY)
+        self.account = (self.cfg or {}).get(ACCOUNT_KEY)
+        if not isinstance(self.token, dict):
+            self.token = None
+        if not isinstance(self.account, dict):
+            self.account = None
+
+    @property
+    def logged_in(self):
+        return bool(self.token and self.token.get("accessToken"))
+
+    @property
+    def ident(self):
+        return identity(self.token, self.account) if self.logged_in else None
+
+    @property
+    def consistent(self):
+        return consistent(self.token, self.account)
+
+
+def load_profiles():
+    out = {}
+    d = profiles_dir()
+    if not os.path.isdir(d):
+        return out
+    for fn in sorted(os.listdir(d)):
+        if not fn.endswith(".json"):
+            continue
+        name = fn[:-5]
+        if not NAME_RE.match(name):
+            continue
+        data = read_private_json(os.path.join(d, fn))
+        if isinstance(data, dict) and isinstance(data.get(TOKEN_KEY), dict):
+            out[name] = data
+    return out
+
+
+def profile_ident(p):
+    return identity(p.get(TOKEN_KEY), p.get(ACCOUNT_KEY))
+
+
+def find_by_ident(profiles, ident):
+    if ident is None:
+        return None
+    for name, p in profiles.items():
+        if profile_ident(p) == ident:
+            return name
+    return None
+
+
+def email_of(account):
+    return (account or {}).get("emailAddress") or "unknown email"
+
+
+def days_left(token):
+    ms = (token or {}).get("refreshTokenExpiresAt")
+    if not isinstance(ms, (int, float)):
+        return None
+    return (ms / 1000.0 - time.time()) / 86400.0
+
+
+def fmt_days(d):
+    if d is None:
+        return "?"
+    if d < 0:
+        return _c("31", "EXPIRED")
+    if d < SOON_DAYS:
+        return _c("33", "%.0f days" % d)
+    return "%.0f days" % d
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def make_profile(name, token, account):
+    return {"cswap": 1, "name": name, "savedAt": now_iso(),
+            TOKEN_KEY: copy.deepcopy(token), ACCOUNT_KEY: copy.deepcopy(account)}
+
+
+def sync_live_into_profile(live, profiles):
+    """Keep the saved copy of the current account up to date (tokens rotate while you use Claude)."""
+    if not live.consistent:
+        return None  # never write a mixed-up login into a profile
+    name = find_by_ident(profiles, live.ident)
+    if name is None:
+        return None
+    p = profiles[name]
+    if p.get(TOKEN_KEY) != live.token or (live.account and p.get(ACCOUNT_KEY) != live.account):
+        newp = make_profile(name, live.token, live.account or p.get(ACCOUNT_KEY))
+        write_private_json(profile_path(name), newp)
+        profiles[name] = newp
+    return name
+
+
+def platform_check():
+    if sys.platform.startswith("linux"):
+        return
+    if sys.platform == "darwin":
+        die("macOS is not supported yet: Claude Code keeps the login in the macOS Keychain, "
+            "not in a file.")
+    die("this platform is not supported. On Windows, use cswap inside WSL.")
+
+
+def env_warnings():
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        warn("CLAUDE_CODE_OAUTH_TOKEN is set in your environment; it overrides the stored login, "
+             "so switching will have no effect until you unset it.")
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        warn("ANTHROPIC_API_KEY is set; Claude Code may use the API key instead of your account login.")
+
+
+# ----------------------------------------------------------------------------- switching
+
+def apply_login(live, token, account, force):
+    """Replace only the two login keys in Claude's files, atomically, with rollback."""
+    if not force:
+        pids = running_claude_pids()
+        if pids:
+            die("Claude Code is running (PID %s). Exit every Claude session first, because a running\n"
+                "  session would write the old login back. (Use --force only if you are sure.)"
+                % ", ".join(map(str, pids)))
+    if live.cfg is None:
+        die("%s not found. Start Claude Code once, then try again." % global_config_path())
+
+    # keep a single backup of what we're replacing (only the two keys, never whole files)
+    if live.logged_in:
+        write_private_json(backup_path(), {"cswap": 1, "savedAt": now_iso(),
+                                           TOKEN_KEY: live.token, ACCOUNT_KEY: live.account})
+
+    new_creds = copy.deepcopy(live.creds) if live.creds is not None else {}
+    new_creds[TOKEN_KEY] = copy.deepcopy(token)
+    new_cfg = copy.deepcopy(live.cfg)
+    if account:
+        new_cfg[ACCOUNT_KEY] = copy.deepcopy(account)
+    else:
+        new_cfg.pop(ACCOUNT_KEY, None)
+
+    cpath = credentials_path()
+    if live.creds is None:
+        os.makedirs(config_dir(), mode=0o700, exist_ok=True)
+    atomic_write_json(cpath, new_creds, expect_stat=live.creds_stat)
+    try:
+        atomic_write_json(global_config_path(), new_cfg, expect_stat=live.cfg_stat)
+    except BaseException:
+        # roll back the credentials so the two files never disagree
+        if live.creds is not None:
+            atomic_write_json(cpath, live.creds)
+        raise
+
+
+def check_target_expiry(token, label, force):
+    d = days_left(token)
+    if d is not None and d < 0 and not force:
+        die("the saved login for '%s' has expired. Log in to that account with /login, "
+            "then run: cswap save %s" % (label, label))
+    if d is not None and 0 <= d < SOON_DAYS:
+        warn("the login for '%s' expires in %.0f days; using it regularly renews it." % (label, d))
+
+
+# ----------------------------------------------------------------------------- commands
+
+def cmd_save(args):
+    name = args.nickname
+    check_name(name)
+    with Lock():
+        live = Live()
+        if not live.logged_in:
+            die("no Claude login found. Start `claude`, log in (/login), exit, then run cswap save again.")
+        if not live.consistent:
+            die(MISMATCH_MSG)
+        ident = live.ident
+        if ident is None:
+            die("could not tell which account is logged in (no account id found); nothing saved.")
+        profiles = load_profiles()
+        other = find_by_ident(profiles, ident)
+        if other and other != name:
+            die("this account (%s) is already saved as '%s'.\n"
+                "  To rename it: cswap remove %s && cswap save %s"
+                % (email_of(live.account), other, other, name))
+        existing = profiles.get(name)
+        if existing and profile_ident(existing) != ident and not args.force:
+            die("'%s' already holds a different account (%s). "
+                "Pick another nickname, or use --force to overwrite it."
+                % (name, email_of(existing.get(ACCOUNT_KEY))))
+        write_private_json(profile_path(name), make_profile(name, live.token, live.account))
+        ok("saved current account %s as '%s'" % (email_of(live.account), name))
+        if len(profiles) + (0 if name in profiles else 1) == 1:
+            info("Next: in Claude, run /login with your other account, exit, then: cswap save <nickname>")
+    env_warnings()
+
+
+def cmd_use(args):
+    name = args.nickname
+    check_name(name)
+    with Lock():
+        profiles = load_profiles()
+        if name not in profiles:
+            die("no saved account named '%s'. Saved: %s"
+                % (name, ", ".join(profiles) or "none (run: cswap save <nickname>)"))
+        target = profiles[name]
+        live = Live()
+        if live.logged_in and not live.consistent and not args.force:
+            die(MISMATCH_MSG + "\n  (or use --force to switch anyway; the current login is kept for `cswap undo`)")
+        current = sync_live_into_profile(live, profiles) if live.logged_in else None
+        if current == name:
+            ok("'%s' (%s) is already the active account" % (name, email_of(live.account)))
+            return
+        if live.logged_in and current is None:
+            if not args.force:
+                die("the account logged in now (%s) is not saved, so switching would lose it.\n"
+                    "  Save it first:  cswap save <nickname>\n"
+                    "  (or use --force; it will still be kept once for `cswap undo`)"
+                    % email_of(live.account))
+        target = profiles[name]
+        check_target_expiry(target.get(TOKEN_KEY), name, args.force)
+        apply_login(live, target[TOKEN_KEY], target.get(ACCOUNT_KEY), args.force)
+        ok("switched to '%s' (%s). Now start Claude: claude" % (name, email_of(target.get(ACCOUNT_KEY))))
+    env_warnings()
+
+
+def cmd_undo(args):
+    with Lock():
+        b = read_private_json(backup_path())
+        if not isinstance(b, dict) or not isinstance(b.get(TOKEN_KEY), dict):
+            die("nothing to undo yet")
+        profiles = load_profiles()
+        live = Live()
+        if live.logged_in:
+            sync_live_into_profile(live, profiles)
+        if live.ident is not None and live.ident == identity(b[TOKEN_KEY], b.get(ACCOUNT_KEY)):
+            ok("already on the previous login (%s)" % email_of(b.get(ACCOUNT_KEY)))
+            return
+        apply_login(live, b[TOKEN_KEY], b.get(ACCOUNT_KEY), args.force)
+        # apply_login replaced the backup with the login we just left, so undo toggles back
+        name = find_by_ident(profiles, identity(b[TOKEN_KEY], b.get(ACCOUNT_KEY)))
+        ok("restored previous login %s%s. Now start Claude: claude"
+           % (email_of(b.get(ACCOUNT_KEY)), " ('%s')" % name if name else ""))
+
+
+def cmd_list(args):
+    profiles = load_profiles() if os.path.isdir(store_dir()) else {}
+    live = Live()
+    if not profiles:
+        info("No saved accounts yet. Log in to Claude, exit, then run: cswap save <nickname>")
+    else:
+        w = max(len(n) for n in profiles)
+        info("  %-*s  %-34s %-10s %s" % (w, "NAME", "EMAIL", "PLAN", "LOGIN VALID"))
+        for n, p in profiles.items():
+            active = live.ident is not None and profile_ident(p) == live.ident
+            mark = _c("32", "★") if active else " "
+            tok = live.token if active else p.get(TOKEN_KEY)
+            plan = (p.get(TOKEN_KEY) or {}).get("subscriptionType") or "-"
+            info("%s %-*s  %-34s %-10s %s" % (mark, w, n, email_of(p.get(ACCOUNT_KEY))[:34], plan,
+                                            fmt_days(days_left(tok))))
+    _live_notes(live, profiles)
+
+
+def _live_notes(live, profiles):
+    if not live.logged_in:
+        warn("Claude Code is not logged in right now.")
+        return
+    name = find_by_ident(profiles, live.ident)
+    if name is None:
+        warn("the account logged in now (%s) is not saved. Run: cswap save <nickname>"
+             % email_of(live.account))
+    elif profiles[name].get(TOKEN_KEY) != live.token:
+        info(_c("2", "  (the saved copy of '%s' is older than the live login; cswap refreshes it "
+                     "automatically on your next switch)" % name))
+
+
+def cmd_status(args):
+    live = Live()
+    profiles = load_profiles() if os.path.isdir(store_dir()) else {}
+    if live.logged_in:
+        name = find_by_ident(profiles, live.ident)
+        info("Active: %s%s  (login valid: %s)"
+             % (_c("1", name) if name else "(unsaved)", "  " + email_of(live.account),
+                fmt_days(days_left(live.token))))
+    _live_notes(live, profiles)
+    pids = running_claude_pids()
+    if pids:
+        info(_c("2", "  Claude Code is running now (PID %s); exit it before switching."
+                % ", ".join(map(str, pids))))
+    env_warnings()
+
+
+def cmd_remove(args):
+    name = args.nickname
+    check_name(name)
+    with Lock():
+        path = profile_path(name)
+        if not os.path.lexists(path):
+            die("no saved account named '%s'" % name)
+        if not args.yes:
+            if not sys.stdin.isatty():
+                die("refusing to delete without confirmation; add -y")
+            ans = input("Delete saved account '%s'? This cannot be undone. [y/N] " % name)
+            if ans.strip().lower() not in ("y", "yes"):
+                info("cancelled")
+                return
+        os.unlink(path)
+        ok("removed '%s' (the live Claude login was not touched)" % name)
+
+
+def _is_ours(path):
+    try:
+        with open(path, "rb") as f:
+            return CSWAP_MARKER.encode() in f.read(4096)
+    except OSError:
+        return False
+
+
+def cmd_install(args):
+    src = os.path.realpath(os.path.abspath(sys.argv[0]))
+    dest = install_path()
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.lexists(dest):
+        if os.path.exists(dest) and os.path.samefile(src, dest):
+            ok("already installed at %s" % dest)
+            return _path_hint(dest)
+        if not _is_ours(dest):
+            die("%s already exists and is not cswap; not overwriting it" % dest)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".cswap-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+        os.chmod(tmp, 0o755)
+        if os.path.islink(dest):
+            os.unlink(dest)
+        os.replace(tmp, dest)
+        tmp = None
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    ok("installed cswap %s to %s" % (VERSION, dest))
+    _path_hint(dest)
+
+
+def _path_hint(dest):
+    d = os.path.dirname(dest)
+    if d not in os.environ.get("PATH", "").split(os.pathsep):
+        warn("%s is not on your PATH. Add this line to ~/.bashrc or ~/.zshrc:\n"
+             "    export PATH=\"$HOME/.local/bin:$PATH\"" % d)
+    else:
+        info("Run `cswap help` to get started.")
+
+
+def cmd_uninstall(args):
+    dest = install_path()
+    if os.path.lexists(dest):
+        if not _is_ours(dest):
+            die("%s is not cswap; not removing it" % dest)
+        os.unlink(dest)
+        ok("removed %s" % dest)
+    else:
+        info("cswap is not installed at %s" % dest)
+    if args.purge:
+        s = store_dir()
+        if os.path.isdir(s):
+            if not args.yes:
+                if not sys.stdin.isatty():
+                    die("refusing to delete saved accounts without confirmation; add -y")
+                ans = input("Also delete ALL saved accounts in %s? [y/N] " % s)
+                if ans.strip().lower() not in ("y", "yes"):
+                    info("kept saved accounts")
+                    return
+            shutil.rmtree(s)
+            ok("deleted %s (your live Claude login was not touched)" % s)
+    else:
+        info("Saved accounts were kept in %s (remove with: cswap uninstall --purge)" % store_dir())
+
+
+# ----------------------------------------------------------------------------- CLI
+
+QUICKSTART = """\
+quick start:
+  1. Log in to Claude Code with your first account, exit Claude, then:
+       cswap save work
+  2. Start claude, run /login with your second account (NOT /logout), exit, then:
+       cswap save personal
+  3. To switch later: exit every Claude session, then:
+       cswap use work        (or: cswap use personal)
+       claude
+
+notes:
+  * Sessions, history, settings and connector logins are shared by all accounts.
+  * Saved logins live in ~/.local/share/cswap (only you can read them). Never share them.
+  * Exit all Claude sessions before `cswap use`, or they will write the old login back.
+  * A login that is not used for about 30 days expires; then /login once and `cswap save` again.
+"""
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="cswap",
+        description="Switch between multiple Claude Code accounts without logging in again.",
+        epilog=QUICKSTART, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("-V", "--version", action="version", version="cswap " + VERSION)
+    sub = p.add_subparsers(dest="cmd", metavar="<command>")
+
+    def add(name, helptext, func, aliases=()):
+        sp = sub.add_parser(name, help=helptext, description=helptext, aliases=list(aliases))
+        sp.set_defaults(func=func)
+        return sp
+
+    sp = add("save", "save the account that is logged in now under a nickname", cmd_save, ["add"])
+    sp.add_argument("nickname", help="1-32 letters, digits, - or _  (e.g. work, personal)")
+    sp.add_argument("-f", "--force", action="store_true",
+                    help="overwrite a nickname that holds a different account")
+
+    sp = add("use", "switch to a saved account (exit Claude first)", cmd_use, ["switch"])
+    sp.add_argument("nickname")
+    sp.add_argument("-f", "--force", action="store_true",
+                    help="skip safety checks (Claude running, current login unsaved, expired login)")
+
+    add("list", "list saved accounts (★ = active)", cmd_list, ["ls"])
+    add("status", "show which account is active", cmd_status)
+
+    sp = add("remove", "delete a saved account (the live login is not touched)", cmd_remove, ["rm"])
+    sp.add_argument("nickname")
+    sp.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+
+    sp = add("undo", "go back to the login that was active before the last switch", cmd_undo)
+    sp.add_argument("-f", "--force", action="store_true", help="switch even if Claude is running")
+
+    add("install", "copy cswap to ~/.local/bin so you can run it from anywhere", cmd_install)
+    sp = add("uninstall", "remove cswap from ~/.local/bin", cmd_uninstall)
+    sp.add_argument("--purge", action="store_true", help="also delete all saved accounts")
+    sp.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+
+    sp = add("help", "show help (also: cswap <command> -h)", None)
+    sp.add_argument("topic", nargs="?")
+    sp = add("version", "show the version", None)
+    return p
+
+
+def main(argv=None):
+    os.umask(0o077)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.cmd == "help":
+        if args.topic:
+            parser.parse_args([args.topic, "-h"])
+        parser.print_help()
+        return 0
+    if args.cmd == "version":
+        print("cswap " + VERSION)
+        return 0
+    try:
+        if args.cmd in ("install", "uninstall"):
+            args.func(args)
+            return 0
+        platform_check()
+        if args.cmd is None:
+            cmd_status(args)
+            info("\nRun `cswap help` for all commands.")
+            return 0
+        args.func(args)
+        return 0
+    except CswapError as e:
+        print(_c("31", "✘ ") + str(e), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\ninterrupted; nothing was changed unless a success message was shown", file=sys.stderr)
+        return 130
+    except OSError as e:
+        print(_c("31", "✘ ") + "file error: %s%s" % (e.strerror or type(e).__name__,
+                                                    " (%s)" % e.filename if e.filename else ""),
+              file=sys.stderr)
+        return 1
+    except Exception as e:  # never dump a traceback that could include file contents
+        print(_c("31", "✘ ") + "unexpected error (%s). Nothing was switched unless a success "
+              "message was shown. Please report it (without any tokens)." % type(e).__name__,
+              file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

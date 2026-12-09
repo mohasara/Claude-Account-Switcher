@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Self-contained tests for cswap. Runs entirely in a temporary fake HOME; never touches real files.
+
+    python3 tests/test_cswap.py
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CSWAP = os.path.join(os.path.dirname(HERE), "cswap")
+FAIL = []
+ALL_OUTPUT = []
+SECRETS = []
+
+
+def check(cond, label):
+    print(("  ok   " if cond else "  FAIL ") + label)
+    if not cond:
+        FAIL.append(label)
+
+
+def fake_login(n, days=30):
+    exp = int((time.time() + days * 86400) * 1000)
+    tok = {"accessToken": "FAKE-ACCESS-%s" % n,
+           "refreshToken": "FAKE-REFRESH-%s" % n,
+           "expiresAt": exp, "refreshTokenExpiresAt": exp, "scopes": ["user:inference"],
+           "subscriptionType": "max", "accountUuid": "acc-%s" % n, "organizationUuid": "org-%s" % n}
+    acc = {"accountUuid": "acc-%s" % n, "organizationUuid": "org-%s" % n,
+           "emailAddress": "%s@example.com" % n, "displayName": n}
+    SECRETS.extend([tok["accessToken"], tok["refreshToken"]])
+    return tok, acc
+
+
+class Env:
+    def __init__(self):
+        self.home = tempfile.mkdtemp(prefix="cswap-test-")
+        self.proc = os.path.join(self.home, "fakeproc")
+        os.makedirs(self.proc)
+        os.makedirs(os.path.join(self.home, ".claude"))
+        self.creds = os.path.join(self.home, ".claude", ".credentials.json")
+        self.cfg = os.path.join(self.home, ".claude.json")
+        self.store = os.path.join(self.home, ".local", "share", "cswap")
+
+    def login(self, n, days=30):
+        tok, acc = fake_login(n, days)
+        creds = self.read(self.creds) if os.path.exists(self.creds) else {
+            "mcpOAuth": {"plugin:x|1": {"accessToken": "FAKE-MCP-TOKEN"}}}
+        cfg = self.read(self.cfg) if os.path.exists(self.cfg) else {
+            "projects": {"/p": {"history": [1, 2, 3]}}, "numStartups": 7, "userID": "u1",
+            "lastPrompt": "broken emoji \ud83d here"}
+        creds["claudeAiOauth"] = tok
+        cfg["oauthAccount"] = acc
+        self.write(self.creds, creds)
+        self.write(self.cfg, cfg)
+        return tok, acc
+
+    @staticmethod
+    def read(p):
+        with open(p) as f:
+            return json.load(f)
+
+    @staticmethod
+    def write(p, d):
+        with open(p, "w") as f:
+            json.dump(d, f)
+        os.chmod(p, 0o600)
+
+    def run(self, *args, stdin=None):
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "CSWAP_PROC_ROOT": self.proc,
+               "NO_COLOR": "1"}
+        r = subprocess.run([sys.executable, CSWAP] + list(args), env=env, input=stdin,
+                           capture_output=True, text=True)
+        ALL_OUTPUT.append(r.stdout + r.stderr)
+        return r
+
+    def fake_claude(self, running):
+        d = os.path.join(self.proc, "4242")
+        if running:
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "comm"), "w") as f:
+                f.write("claude\n")
+        else:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def main():
+    e = Env()
+    try:
+        print("save / list")
+        r = e.run("list")
+        check(r.returncode == 0 and "No saved accounts" in r.stdout, "list works with no accounts")
+        tokA, accA = e.login("alice")
+        r = e.run("save", "work")
+        check(r.returncode == 0, "save work")
+        st = os.stat(e.store)
+        check(stat.S_IMODE(st.st_mode) == 0o700, "store dir is 700")
+        pf = os.path.join(e.store, "profiles", "work.json")
+        check(stat.S_IMODE(os.stat(pf).st_mode) == 0o600, "profile file is 600")
+        check(e.read(pf)["claudeAiOauth"] == tokA, "profile holds alice token")
+        check(set(e.read(pf)) == {"cswap", "name", "savedAt", "claudeAiOauth", "oauthAccount"},
+              "profile holds only the two login keys (no mcpOAuth)")
+
+        print("refusals")
+        check(e.run("save", "../evil").returncode != 0, "bad nickname refused")
+        check(e.run("save", "other").returncode != 0, "same account under 2nd name refused")
+        check(e.run("use", "nope").returncode != 0, "unknown nickname refused")
+
+        tokB, accB = e.login("bob")  # simulates /login with second account
+        r = e.run("save", "work")
+        check(r.returncode != 0 and "different account" in r.stderr, "nickname clash refused")
+        check(e.run("save", "home").returncode == 0, "save home")
+        tokC, accC = e.login("carol")
+        r = e.run("use", "work")
+        check(r.returncode != 0 and "not saved" in r.stderr, "switch away from unsaved login refused")
+        check(e.run("save", "lab").returncode == 0, "save lab (third account)")
+
+        print("switching")
+        before_creds, before_cfg = e.read(e.creds), e.read(e.cfg)
+        e.fake_claude(True)
+        r = e.run("use", "work")
+        check(r.returncode != 0 and "running" in r.stderr, "refuses while Claude is running")
+        check(e.read(e.creds) == before_creds, "nothing changed after refusal")
+        e.fake_claude(False)
+        r = e.run("use", "work")
+        check(r.returncode == 0, "use work")
+        c, g = e.read(e.creds), e.read(e.cfg)
+        check(c["claudeAiOauth"] == tokA and g["oauthAccount"] == accA, "alice is live")
+        check({k: v for k, v in c.items() if k != "claudeAiOauth"} ==
+              {k: v for k, v in before_creds.items() if k != "claudeAiOauth"}, "mcpOAuth untouched")
+        check({k: v for k, v in g.items() if k != "oauthAccount"} ==
+              {k: v for k, v in before_cfg.items() if k != "oauthAccount"}, "other config untouched")
+        check(stat.S_IMODE(os.stat(e.creds).st_mode) == 0o600, "credentials still 600")
+        check(stat.S_IMODE(os.stat(e.cfg).st_mode) == 0o600, ".claude.json still 600")
+        check(not [f for f in os.listdir(os.path.join(e.home, ".claude")) if f.startswith(".cswap-")],
+              "no temp files left behind")
+
+        print("token refresh sync")
+        c = e.read(e.creds)
+        c["claudeAiOauth"]["accessToken"] = "FAKE-ROTATED-ACCESS-alice"
+        c["claudeAiOauth"]["refreshToken"] = "FAKE-ROTATED-REFRESH-alice"
+        SECRETS.extend(["FAKE-ROTATED-ACCESS-alice", "FAKE-ROTATED-REFRESH-alice"])
+        e.write(e.creds, c)
+        check(e.run("use", "home").returncode == 0, "use home")
+        check(e.read(pf)["claudeAiOauth"]["refreshToken"] == "FAKE-ROTATED-REFRESH-alice",
+              "work profile got the rotated token")
+        check(e.read(e.creds)["claudeAiOauth"] == tokB, "bob is live")
+
+        print("undo / same account / list")
+        r = e.run("undo")
+        check(r.returncode == 0 and e.read(e.cfg)["oauthAccount"] == accA, "undo goes back to alice")
+        r = e.run("undo")
+        check(r.returncode == 0 and e.read(e.cfg)["oauthAccount"] == accB, "undo again toggles to bob")
+        r = e.run("use", "home")
+        check(r.returncode == 0 and "already" in r.stdout, "use active account is a no-op")
+        r = e.run("list")
+        check(r.returncode == 0 and "home" in r.stdout and "lab" in r.stdout, "list shows accounts")
+        check(e.run("status").returncode == 0, "status works")
+        check(e.run().returncode == 0, "no-arg shows status")
+
+        print("expiry")
+        e.login("dave", days=-1)
+        e.run("save", "old")
+        e.login("bob")
+        r = e.run("use", "old")
+        check(r.returncode != 0 and "expired" in r.stderr, "expired login refused")
+
+        print("file safety")
+        os.chmod(pf, 0o644)
+        e.run("list")
+        check(stat.S_IMODE(os.stat(pf).st_mode) == 0o600, "loose profile permissions tightened")
+        lab = os.path.join(e.store, "profiles", "lab.json")
+        os.rename(lab, lab + ".bak")
+        os.symlink(lab + ".bak", lab)
+        check(e.run("use", "lab").returncode != 0, "symlinked profile refused")
+        os.unlink(lab)
+        os.rename(lab + ".bak", lab)
+        os.rename(e.creds, e.creds + ".real")
+        os.symlink(e.creds + ".real", e.creds)
+        check(e.run("use", "lab").returncode != 0, "symlinked live credentials refused")
+        os.unlink(e.creds)
+        os.rename(e.creds + ".real", e.creds)
+        with open(e.cfg, "w") as f:
+            f.write("{broken")
+        r = e.run("use", "lab")
+        check(r.returncode != 0 and "not valid JSON" in r.stderr, "broken JSON reported cleanly")
+        e.write(e.cfg, {"oauthAccount": accB, "numStartups": 1})  # repair the config
+
+        print("mismatched login files")
+        e.login("bob")
+        g = e.read(e.cfg)
+        g["oauthAccount"] = accA  # token is bob's, account info says alice
+        e.write(e.cfg, g)
+        before_work = e.read(pf)
+        r = e.run("use", "home")
+        check(r.returncode != 0 and "disagree" in r.stderr, "use refuses when files disagree")
+        check(e.run("save", "x").returncode != 0, "save refuses when files disagree")
+        check(e.read(pf) == before_work, "no profile was overwritten by a mixed-up login")
+        e.login("bob")
+
+        print("remove")
+        check(e.run("remove", "lab").returncode != 0, "remove without -y on non-tty refused")
+        check(e.run("remove", "lab", "-y").returncode == 0, "remove -y")
+        check(not os.path.exists(lab), "profile deleted")
+
+        print("help / install")
+        check(e.run("help").returncode == 0 and "quick start" in ALL_OUTPUT[-1], "help")
+        check(e.run("use", "-h").returncode == 0, "use -h")
+        check(e.run("help", "save").returncode == 0, "help save")
+        r = e.run("install")
+        dest = os.path.join(e.home, ".local", "bin", "cswap")
+        check(r.returncode == 0 and os.access(dest, os.X_OK) and not os.path.islink(dest), "install copies")
+        check(e.run("install").returncode == 0, "install again (update) works")
+        r = e.run("uninstall")
+        check(r.returncode == 0 and not os.path.exists(dest), "uninstall")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w") as f:
+            f.write("#!/bin/sh\necho other tool\n")
+        check(e.run("install").returncode != 0, "install refuses to overwrite a foreign file")
+        check(e.run("uninstall").returncode != 0, "uninstall refuses to remove a foreign file")
+
+        print("secrecy")
+        blob = "\n".join(ALL_OUTPUT)
+        check(not any(s in blob for s in SECRETS + ["FAKE-MCP-TOKEN"]), "no token ever printed")
+    finally:
+        shutil.rmtree(e.home, ignore_errors=True)
+    print("\n%s (%d failed)" % ("PASSED" if not FAIL else "FAILED", len(FAIL)))
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
