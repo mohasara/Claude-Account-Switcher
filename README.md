@@ -120,14 +120,27 @@ cd ~/.local/bin && curl -fsSL https://github.com/mohasara/Claude-Account-Switche
 
 ### Tab completion
 
-Let `<Tab>` complete commands and your account nicknames (`cswap use w<Tab>` → `cswap use work`):
+Let `<Tab>` complete commands and your account nicknames (`cswap sw<Tab>` → `cswap switch`, `cswap use w<Tab>` → `cswap use work`).
+
+`cswap install` **asks** whether to turn it on (bash and zsh). Say yes, open a new terminal, and it works. You can also run `cswap install --completion` to turn it on without the question, or `cswap install --no-completion` to never be asked.
+
+What it changes, and how it stays safe:
+
+- **bash** with the usual `bash-completion` package: it adds one file to `~/.local/share/bash-completion/completions/`, and `~/.bashrc` isn't touched.
+- **zsh** (or bash without that package): it adds 3 clearly marked lines to `~/.zshrc` / `~/.bashrc`.
+  - They're added only once, however often you run `install`.
+  - They're guarded, so if cswap is ever deleted they do nothing and print nothing.
+  - On zsh they don't start a second completion system when Oh My Zsh or similar already runs one, so terminal startup stays fast.
+- It **never** edits a settings file that is a symbolic link (managed dotfiles) or read-only. It shows the line to add yourself instead.
+- It never asks or edits anything when there's no terminal (scripts).
+- `cswap uninstall` removes exactly what was added and nothing else.
+
+Prefer to do it by hand? Add the line yourself:
 
 ```bash
-echo 'eval "$(cswap completion bash)"' >> ~/.bashrc   # bash
 echo 'eval "$(cswap completion zsh)"'  >> ~/.zshrc    # zsh
+echo 'eval "$(cswap completion bash)"' >> ~/.bashrc   # bash
 ```
-
-Open a new terminal afterwards.
 
 ## Quick start
 
@@ -178,8 +191,8 @@ With three or more accounts, `cswap use` shows a menu (pick by number or name, E
 | `cswap rename <old> <new>` | Rename a saved account, active or not (alias: `mv`) |
 | `cswap remove <nickname>` | Delete a saved account; the live login is not touched (aliases: `rm`, `delete`) |
 | `cswap undo` | Go back to the login that was active before the last switch (run it twice to toggle) |
-| `cswap install` | Copy cswap to `~/.local/bin` |
-| `cswap uninstall [--purge]` | Remove it from `~/.local/bin` (`--purge` also deletes saved accounts) |
+| `cswap install` | Copy cswap to `~/.local/bin`, and ask whether to turn on tab completion (`--completion` / `--no-completion` to skip the question) |
+| `cswap uninstall [--purge]` | Remove it from `~/.local/bin`, plus the tab completion it set up (`--purge` also deletes saved accounts) |
 | `cswap help [command]` | Help (or `cswap <command> -h`) |
 | `cswap version` | Show the version |
 

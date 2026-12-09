@@ -71,18 +71,20 @@ class Env:
             json.dump(d, f)
         os.chmod(p, 0o600)
 
-    def run(self, *args, stdin=None):
+    def run(self, *args, stdin=None, extra_env=None):
         env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "CSWAP_PROC_ROOT": self.proc,
                "NO_COLOR": "1"}
+        env.update(extra_env or {})
         r = subprocess.run([sys.executable, CSWAP] + list(args), env=env, input=stdin,
                            capture_output=True, text=True)
         ALL_OUTPUT.append(r.stdout + r.stderr)
         return r
 
-    def run_tty(self, args, typed):
-        """Run cswap with a real terminal on stdin (for the interactive menu)."""
+    def run_tty(self, args, typed, extra_env=None):
+        """Run cswap with a real terminal on stdin (for interactive questions)."""
         import pty
         env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "CSWAP_PROC_ROOT": self.proc, "NO_COLOR": "1"}
+        env.update(extra_env or {})
         master, slave = pty.openpty()
         proc = subprocess.Popen([sys.executable, CSWAP] + list(args), env=env, stdin=slave,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -396,6 +398,83 @@ def main():
             f.write("#!/bin/sh\necho other tool\n")
         check(e.run("install").returncode != 0, "install refuses to overwrite a foreign file")
         check(e.run("uninstall").returncode != 0, "uninstall refuses to remove a foreign file")
+
+        print("tab completion setup (install asks first)")
+        g = Env()
+        try:
+            ZSH = {"SHELL": "/bin/zsh"}
+            zshrc = os.path.join(g.home, ".zshrc")
+            original = "export FOO=1\nalias ll='ls -l'\n"
+            with open(zshrc, "w") as f:
+                f.write(original)
+            os.chmod(zshrc, 0o600)
+            read = lambda: open(zshrc).read()
+
+            code, out, err = g.run_tty(["install"], "n\n", ZSH)
+            check(code == 0 and "Enable tab completion" in out and read() == original, "answer no: .zshrc untouched")
+            r = g.run("install", extra_env=ZSH)
+            check(r.returncode == 0 and "Enable tab completion" not in r.stdout and read() == original,
+                  "no terminal: never asks, never edits")
+            g.run("install", "--no-completion", extra_env=ZSH)
+            check(read() == original, "--no-completion: untouched")
+
+            code, out, err = g.run_tty(["install"], "y\n", ZSH)
+            text = read()
+            check(code == 0 and text.startswith(original) and text.count("# >>> cswap completion >>>") == 1,
+                  "answer yes: marked block appended, original kept")
+            check('command -v cswap >/dev/null 2>&1 && eval "$(cswap completion zsh)"' in text,
+                  "block is guarded against a missing cswap")
+            check(stat.S_IMODE(os.stat(zshrc).st_mode) == 0o600, ".zshrc permissions preserved")
+            code, out, err = g.run_tty(["install"], "y\n", ZSH)
+            check("Enable tab completion" not in out and read().count("# >>> cswap completion >>>") == 1,
+                  "install again: no question, no duplicate")
+            r = g.run("uninstall", extra_env=ZSH)
+            check(r.returncode == 0 and read() == original, "uninstall restores .zshrc exactly")
+
+            r = g.run("install", "--completion", extra_env=ZSH)
+            check(read().count("# >>> cswap completion >>>") == 1, "--completion enables without asking")
+            g.run("uninstall", extra_env=ZSH)
+            check(read() == original, "and uninstall removes it again")
+
+            # guard: if cswap is gone, the block prints nothing and does no harm
+            r = subprocess.run([shutil.which("bash") or "/bin/bash", "-c",
+                                'command -v cswap >/dev/null 2>&1 && eval "$(cswap completion bash)"; echo done'],
+                               capture_output=True, text=True, env={"PATH": "/nonexistent", "HOME": g.home})
+            check(r.stdout.strip() == "done" and r.stderr == "", "guard line is silent when cswap is missing")
+
+            # never edit a symlinked rc file (dotfile managers)
+            real = os.path.join(g.home, "dotfiles-zshrc")
+            os.rename(zshrc, real)
+            os.symlink(real, zshrc)
+            r = g.run("install", "--completion", extra_env=ZSH)
+            check(open(real).read() == original and "symbolic link" in r.stderr, "symlinked .zshrc never edited")
+            os.unlink(zshrc)
+            os.rename(real, zshrc)
+            if os.getuid() != 0:  # root can write read-only files, so this check only means something for users
+                os.chmod(zshrc, 0o400)
+                r = g.run("install", "--completion", extra_env=ZSH)
+                check(read() == original and "read-only" in r.stderr, "read-only .zshrc never edited")
+                os.chmod(zshrc, 0o600)
+
+            # bash: completion file if bash-completion is installed, otherwise a guarded .bashrc block
+            BASH = {"SHELL": "/bin/bash"}
+            bashrc = os.path.join(g.home, ".bashrc")
+            with open(bashrc, "w") as f:
+                f.write("# my bashrc\n")
+            cfile = os.path.join(g.home, ".local", "share", "bash-completion", "completions", "cswap")
+            r = g.run("install", "--completion", extra_env=BASH)
+            used_file = os.path.isfile(cfile)
+            check(used_file or open(bashrc).read().count("# >>> cswap completion >>>") == 1,
+                  "bash completion enabled (%s)" % ("completion file" if used_file else ".bashrc block"))
+            if used_file:
+                check(open(bashrc).read() == "# my bashrc\n", "bash with bash-completion: .bashrc untouched")
+            g.run("uninstall", extra_env=BASH)
+            check(not os.path.exists(cfile) and open(bashrc).read() == "# my bashrc\n", "uninstall removes bash completion")
+
+            r = g.run("install", extra_env={"SHELL": "/usr/bin/fish"})
+            check(r.returncode == 0 and "bash and zsh" in r.stdout, "other shells: just a note")
+        finally:
+            shutil.rmtree(g.home, ignore_errors=True)
 
         print("secrecy")
         blob = "\n".join(ALL_OUTPUT)

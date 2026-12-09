@@ -30,7 +30,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
@@ -827,10 +827,170 @@ complete -F _cswap cswap
 """
 
 
+# zsh: start the completion system only if nothing (e.g. Oh My Zsh) has started it already,
+# so terminal startup is not slowed down by a second compinit.
+COMPLETION_ZSH_PRELUDE = """(( $+functions[compdef] )) || { autoload -U +X compinit && compinit; }
+autoload -U +X bashcompinit && bashcompinit
+"""
+
+
 def cmd_completion(args):
     if args.shell == "zsh":
-        print("autoload -U +X compinit && compinit\nautoload -U +X bashcompinit && bashcompinit")
+        print(COMPLETION_ZSH_PRELUDE, end="")
     print(COMPLETION_BASH, end="")
+
+
+# ----------------------------------------------------------------------------- completion setup
+# `cswap install` offers to enable tab completion; `cswap uninstall` removes exactly what it added.
+
+RC_BEGIN = "# >>> cswap completion >>>"
+RC_END = "# <<< cswap completion <<<"
+COMPLETION_FILE_MARK = "# cswap tab completion."
+BASH_COMPLETION_SCRIPTS = ("/usr/share/bash-completion/bash_completion", "/etc/bash_completion")
+
+
+def rc_block(shell):
+    # guarded: does nothing (and prints nothing) if cswap was removed without `cswap uninstall`
+    return ("%s\ncommand -v cswap >/dev/null 2>&1 && eval \"$(cswap completion %s)\"\n%s\n"
+            % (RC_BEGIN, shell, RC_END))
+
+
+def rc_path(shell):
+    if shell == "zsh":
+        return os.path.join(os.path.expanduser(os.environ.get("ZDOTDIR") or "~"), ".zshrc")
+    return os.path.join(home(), ".bashrc")
+
+
+def bash_completion_file():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(home(), ".local", "share")
+    return os.path.join(base, "bash-completion", "completions", "cswap")
+
+
+def has_bash_completion_pkg():
+    return any(os.path.isfile(p) for p in BASH_COMPLETION_SCRIPTS)
+
+
+def user_shell():
+    name = os.path.basename(os.environ.get("SHELL", ""))
+    return name if name in ("bash", "zsh") else None
+
+
+def rc_editable(path):
+    """Only plain files we own: never edit symlinked (dotfile managers) or read-only rc files."""
+    if os.path.islink(path):
+        return False, "it is a symbolic link (managed dotfiles?)"
+    if os.path.exists(path):
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            return False, "it is not a regular file you own"
+        if not os.access(path, os.W_OK):
+            return False, "it is read-only"
+    elif not os.access(os.path.dirname(path) or ".", os.W_OK):
+        return False, "its folder is read-only"
+    return True, ""
+
+
+def write_text_atomic(path, text, mode):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".cswap-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def completion_enabled(shell):
+    if shell == "bash" and os.path.isfile(bash_completion_file()):
+        return True
+    return RC_BEGIN in read_text(rc_path(shell))
+
+
+def enable_completion(shell):
+    manual = 'echo \'eval "$(cswap completion %s)"\' >> %s' % (shell, "~/.zshrc" if shell == "zsh" else "~/.bashrc")
+    if shell == "bash" and has_bash_completion_pkg():
+        path = bash_completion_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.islink(path):
+            warn("%s is a symbolic link; not touching it. To enable completion yourself:\n    %s"
+                 % (path, manual))
+            return
+        write_text_atomic(path, COMPLETION_BASH, 0o644)
+        ok("tab completion enabled for bash (%s). Open a new terminal to use it." % path)
+        return
+    path = rc_path(shell)
+    text = read_text(path)
+    if RC_BEGIN in text:
+        ok("tab completion is already enabled in %s" % path)
+        return
+    editable, why = rc_editable(path)
+    if not editable:
+        warn("not changing %s because %s. To enable completion yourself:\n    %s" % (path, why, manual))
+        return
+    mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else 0o644
+    sep = "" if not text or text.endswith("\n") else "\n"
+    write_text_atomic(path, text + sep + "\n" + rc_block(shell), mode)
+    ok("tab completion enabled: added 3 marked lines to %s. Open a new terminal to use it." % path)
+
+
+def disable_completion():
+    """Undo exactly what enable_completion added, for both shells."""
+    f = bash_completion_file()
+    if os.path.isfile(f) and not os.path.islink(f) and COMPLETION_FILE_MARK in read_text(f):
+        os.unlink(f)
+        ok("removed bash tab completion (%s)" % f)
+    for shell in ("bash", "zsh"):
+        path = rc_path(shell)
+        text = read_text(path)
+        if RC_BEGIN not in text:
+            continue
+        editable, why = rc_editable(path)
+        start, end = text.find(RC_BEGIN), text.find(RC_END)
+        if not editable or end < start:
+            warn("please remove the lines between '%s' and '%s' from %s yourself" % (RC_BEGIN, RC_END, path))
+            continue
+        end += len(RC_END)
+        if text[end:end + 1] == "\n":
+            end += 1
+        if text[start - 2:start] == "\n\n":  # also drop the blank line we added before the block
+            start -= 1
+        write_text_atomic(path, text[:start] + text[end:], stat.S_IMODE(os.stat(path).st_mode))
+        ok("removed tab completion lines from %s" % path)
+
+
+def offer_completion(args):
+    if args.no_completion:
+        return
+    shell = user_shell()
+    if shell is None:
+        info("Tab completion is available for bash and zsh: see `cswap completion -h`.")
+        return
+    if completion_enabled(shell):
+        if shell == "bash" and os.path.isfile(bash_completion_file()):
+            enable_completion(shell)  # refresh the completion file for this version
+        return
+    if not args.completion:
+        if not sys.stdin.isatty():
+            info("Tip: enable tab completion with: cswap install --completion")
+            return
+        ans = input("Enable tab completion for %s (cswap u<Tab> -> cswap use)? [y/N] " % shell)
+        if ans.strip().lower() not in ("y", "yes"):
+            info("Skipped. You can enable it later with: cswap install --completion")
+            return
+    enable_completion(shell)
 
 
 def _is_ours(path):
@@ -848,7 +1008,8 @@ def cmd_install(args):
     if os.path.lexists(dest):
         if os.path.exists(dest) and os.path.samefile(src, dest):
             ok("already installed at %s" % dest)
-            return _path_hint(dest)
+            _path_hint(dest)
+            return offer_completion(args)
         if not _is_ours(dest):
             die("%s already exists and is not cswap; not overwriting it" % dest)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".cswap-", suffix=".tmp")
@@ -865,6 +1026,7 @@ def cmd_install(args):
             os.unlink(tmp)
     ok("installed cswap %s to %s" % (VERSION, dest))
     _path_hint(dest)
+    offer_completion(args)
 
 
 def _path_hint(dest):
@@ -877,6 +1039,7 @@ def _path_hint(dest):
 
 
 def cmd_uninstall(args):
+    disable_completion()
     dest = install_path()
     if os.path.lexists(dest):
         if not _is_ours(dest):
@@ -968,8 +1131,12 @@ def build_parser():
     sp = add("undo", "go back to the login that was active before the last switch", cmd_undo)
     sp.add_argument("-f", "--force", action="store_true", help="switch even if Claude is running")
 
-    add("install", "copy cswap to ~/.local/bin so you can run it from anywhere", cmd_install)
-    sp = add("uninstall", "remove cswap from ~/.local/bin", cmd_uninstall)
+    sp = add("install", "copy cswap to ~/.local/bin so you can run it from anywhere; "
+                        "asks whether to enable tab completion", cmd_install)
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--completion", action="store_true", help="enable tab completion without asking")
+    g.add_argument("--no-completion", action="store_true", help="don't enable or ask about tab completion")
+    sp = add("uninstall", "remove cswap from ~/.local/bin (and the tab completion it set up)", cmd_uninstall)
     sp.add_argument("--purge", action="store_true", help="also delete all saved accounts")
     sp.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
 

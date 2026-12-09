@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.7.0 — 2026-12-09
+
+- **`cswap install` offers tab completion.** It asks first (y/N), or you can pass `--completion` / `--no-completion`.
+  - bash with `bash-completion`: adds a file to `~/.local/share/bash-completion/completions/` and doesn't edit `.bashrc`.
+  - zsh, or bash without that package: adds 3 marked lines, only once, guarded so they stay silent if cswap is ever removed.
+  - It never edits symlinked or read-only rc files, and never asks or edits without a terminal.
+  - `cswap uninstall` removes exactly what was added.
+- zsh completion no longer starts a second completion system when one is already running (Oh My Zsh etc.), keeping terminal startup fast.
+
 ## v1.6.0 — 2026-12-09
 
 - **`cswap rename <old> <new>`** (alias `mv`) renames any saved account, including ones that aren't active.
