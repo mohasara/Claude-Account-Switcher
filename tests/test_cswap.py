@@ -203,6 +203,30 @@ def main():
         check(e.read(pf) == before_work, "no profile was overwritten by a mixed-up login")
         e.login("bob")
 
+        print("plan names")
+        cases = [({"planDisplayName": "Ultra"}, {}, "Ultra"),
+                 ({}, {"subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}, "Ultra"),
+                 ({}, {"subscriptionType": "max", "rateLimitTier": "default_claude_max_5x"}, "Max"),
+                 ({}, {"subscriptionType": "pro"}, "Pro"),
+                 ({"planDisplayName": "SomeFuturePlan"}, {"subscriptionType": "max"}, "SomeFuturePlan")]
+        for i, (acc_extra, tok_extra, want) in enumerate(cases):
+            n = "plan%d" % i
+            tok, acc = fake_login(n)
+            tok.update(tok_extra); acc.update(acc_extra)
+            prof = {"cswap": 1, "name": n, "savedAt": "x", "claudeAiOauth": tok, "oauthAccount": acc}
+            path = os.path.join(e.store, "profiles", n + ".json")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(prof, f)
+        out = e.run("list").stdout
+        for i, (_, _, want) in enumerate(cases):
+            line = [l for l in out.splitlines() if " plan%d " % i in l]
+            check(bool(line) and (" %s" % want[:10]) in line[0], "plan%d shows %s" % (i, want))
+        for i in range(len(cases)):
+            e.run("remove", "plan%d" % i, "-y")
+        r = e.run("status")
+        check("[Max]" in r.stdout, "status shows plan")
+
         print("remove")
         check(e.run("remove", "lab").returncode != 0, "remove without -y on non-tty refused")
         check(e.run("remove", "lab", "-y").returncode == 0, "remove -y")

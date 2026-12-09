@@ -30,7 +30,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
@@ -378,6 +378,30 @@ def find_by_ident(profiles, ident):
     return None
 
 
+PLAN_NAMES = {"free": "Free", "pro": "Pro", "max": "Max", "ultra": "Ultra",
+              "team": "Team", "enterprise": "Enterprise"}
+
+
+def plan_of(token, account):
+    """Plan name as Claude shows it (Pro, Max, Ultra, ...).
+    Prefers the display name Claude itself stores, so future renames are picked up automatically;
+    falls back to the raw fields for older Claude Code versions (Max 20x was renamed Ultra)."""
+    name = (account or {}).get("planDisplayName")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    token = token or {}
+    tier = " ".join(str(x) for x in (token.get("rateLimitTier"),
+                                    (account or {}).get("organizationRateLimitTier")) if x)
+    if "max_20x" in tier:
+        return "Ultra"
+    if "max_5x" in tier:
+        return "Max"
+    sub = token.get("subscriptionType")
+    if isinstance(sub, str) and sub:
+        return PLAN_NAMES.get(sub.lower(), sub.capitalize())
+    return "-"
+
+
 def email_of(account):
     return (account or {}).get("emailAddress") or "unknown email"
 
@@ -545,7 +569,8 @@ def cmd_use(args):
         target = profiles[name]
         check_target_expiry(target.get(TOKEN_KEY), name, args.force)
         apply_login(live, target[TOKEN_KEY], target.get(ACCOUNT_KEY), args.force)
-        ok("switched to '%s' (%s). Now start Claude: claude" % (name, email_of(target.get(ACCOUNT_KEY))))
+        ok("switched to '%s' (%s, %s). Now start Claude: claude"
+           % (name, email_of(target.get(ACCOUNT_KEY)), plan_of(target[TOKEN_KEY], target.get(ACCOUNT_KEY))))
     env_warnings()
 
 
@@ -580,7 +605,8 @@ def cmd_list(args):
             active = live.ident is not None and profile_ident(p) == live.ident
             mark = _c("32", "★") if active else " "
             tok = live.token if active else p.get(TOKEN_KEY)
-            plan = (p.get(TOKEN_KEY) or {}).get("subscriptionType") or "-"
+            acc = (live.account or p.get(ACCOUNT_KEY)) if active else p.get(ACCOUNT_KEY)
+            plan = plan_of(tok, acc)[:10]
             info("%s %-*s  %-34s %-10s %s" % (mark, w, n, email_of(p.get(ACCOUNT_KEY))[:34], plan,
                                             fmt_days(days_left(tok))))
     _live_notes(live, profiles)
@@ -604,9 +630,9 @@ def cmd_status(args):
     profiles = load_profiles() if os.path.isdir(store_dir()) else {}
     if live.logged_in:
         name = find_by_ident(profiles, live.ident)
-        info("Active: %s%s  (login valid: %s)"
-             % (_c("1", name) if name else "(unsaved)", "  " + email_of(live.account),
-                fmt_days(days_left(live.token))))
+        info("Active: %s  %s  [%s]  (login valid: %s)"
+             % (_c("1", name) if name else "(unsaved)", email_of(live.account),
+                plan_of(live.token, live.account), fmt_days(days_left(live.token))))
     _live_notes(live, profiles)
     pids = running_claude_pids()
     if pids:

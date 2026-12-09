@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.0 — 2026-12-09
+
+- Plan names follow Claude's current naming: **Pro, Max, Ultra** (Max 20x is now Ultra). cswap shows the plan name Claude itself reports, so future renames appear automatically; older Claude Code versions fall back to the raw plan fields.
+- `cswap status` and `cswap use` now also show the plan.
+
 ## v1.0.0 — 2026-12-09
 
 First release. Licensed under the GNU GPL v3.

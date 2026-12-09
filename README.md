@@ -17,11 +17,11 @@
 ```console
 $ cswap list
   NAME      EMAIL                              PLAN       LOGIN VALID
-★ personal  me@example.com                     pro        29 days
-  work      me@company.com                     max        27 days
+★ personal  me@example.com                     Pro        29 days
+  work      me@company.com                     Ultra      27 days
 
 $ cswap use work
-✔ switched to 'work' (me@company.com). Now start Claude: claude
+✔ switched to 'work' (me@company.com, Ultra). Now start Claude: claude
 ```
 
 > **Status: early release.** It's covered by an automated test suite (fake accounts, fake home folder). Testing on real accounts is in progress. If something doesn't work for you, `cswap undo` or a normal `/login` always gets you back. Please [open an issue](https://github.com/mohasara/claude-account-switcher/issues).
@@ -68,7 +68,7 @@ If you use more than one Claude account in Claude Code (for example a personal o
 
 - **Linux** or **Windows via WSL**
 - **Python 3.8+** (already installed on almost every Linux system)
-- **Claude Code**, logged in with a Claude account (Pro / Max / Team …)
+- **Claude Code**, logged in with a Claude account (Pro, Max, Ultra, Team …)
 
 > macOS is not supported yet: there Claude Code keeps the login in the encrypted Keychain instead of a file.
 
