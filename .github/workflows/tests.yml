@@ -1,0 +1,32 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    # Official Python images keep old versions available, so every supported version is tested.
+    container: python:${{ matrix.python }}-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check
+        run: python -m py_compile cswap
+      - name: Run tests
+        run: python tests/test_cswap.py
+      - name: Run tests as a normal (non-root) user
+        run: |
+          useradd -m tester
+          cp -r . /home/tester/repo && chown -R tester /home/tester/repo
+          su tester -c "cd /home/tester/repo && python tests/test_cswap.py"

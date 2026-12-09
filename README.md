@@ -6,6 +6,7 @@
 
 [![Download cswap](https://img.shields.io/badge/⬇_Download-cswap-D97757?style=for-the-badge)](https://github.com/mohasara/claude-account-switcher/releases/latest/download/cswap)
 
+[![Tests](https://github.com/mohasara/claude-account-switcher/actions/workflows/tests.yml/badge.svg)](https://github.com/mohasara/claude-account-switcher/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/mohasara/claude-account-switcher?color=blue)](https://github.com/mohasara/claude-account-switcher/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)
@@ -290,7 +291,9 @@ Your current Claude Code login is never touched by uninstalling.
 python3 tests/test_cswap.py
 ```
 
-The tests run entirely inside a temporary fake home folder with fake tokens, so they never touch your real login.
+The tests run entirely inside a temporary fake home folder with fake tokens, so they never touch your real login. GitHub Actions runs them automatically on Python 3.8 to 3.14, both as root and as a normal user, on every push and pull request.
+
+Bug reports and ideas are welcome via [issues](https://github.com/mohasara/claude-account-switcher/issues/new/choose). Never paste tokens or login files.
 
 ## Terms and disclaimer
 

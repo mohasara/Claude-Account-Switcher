@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in cswap doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## ⚠️ Never paste tokens or login files
+        Do **not** paste the contents of `~/.claude/.credentials.json`, `~/.claude.json`,
+        or anything in `~/.local/share/cswap/`. They contain your login. cswap's own output
+        never shows tokens, so pasting cswap's output is safe.
+
+        Security problem? Use [private reporting](https://github.com/mohasara/claude-account-switcher/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected, and what happened instead.
+      placeholder: |
+        I ran `cswap use work` and ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: cswap output
+      description: Paste the output of the command (and of `cswap status`). You may replace your email address with `me@example.com`.
+      render: text
+  - type: input
+    id: cswap-version
+    attributes:
+      label: cswap version
+      description: Output of `cswap version`
+      placeholder: cswap 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      description: Output of `claude --version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: e.g. Ubuntu 24.04, Fedora 45, WSL2 (Ubuntu)
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: I did not paste any token, `.credentials.json`, `.claude.json` or profile file contents.
+          required: true
