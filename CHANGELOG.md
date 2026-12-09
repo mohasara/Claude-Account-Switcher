@@ -5,6 +5,7 @@
 - **`cswap rename <old> <new>`** (alias `mv`) renames any saved account, including ones that aren't active.
 - New aliases following common CLI conventions: `current` for `status` (like nvm), `delete` for `remove`.
 - The repository is now named **Claude-Account-Switcher**. Old links redirect automatically.
+- Linux conventions: `whoami` alias for `status`, `cswap list --names` (plain nicknames for scripts), and **tab completion** for bash and zsh via `cswap completion bash|zsh`.
 
 ## v1.5.0 — 2026-12-09
 

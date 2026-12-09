@@ -67,6 +67,7 @@ If you use more than one Claude account in Claude Code (for example a personal o
 - 📦 **One file**, Python standard library only, nothing to `pip install`
 - ↩️ **`cswap undo`** to go back to the previous login
 - ❓ **Built-in help**: `cswap help`, `cswap <command> -h`
+- 🐧 **Feels like Linux**: `ls`, `mv`, `rm`, `whoami` aliases, `--names` output for scripts, and tab completion for bash and zsh
 
 ## Requirements
 
@@ -117,6 +118,17 @@ cd ~/.local/bin && curl -fsSL https://github.com/mohasara/Claude-Account-Switche
 > export PATH="$HOME/.local/bin:$PATH"
 > ```
 
+### Tab completion
+
+Let `<Tab>` complete commands and your account nicknames (`cswap use w<Tab>` → `cswap use work`):
+
+```bash
+echo 'eval "$(cswap completion bash)"' >> ~/.bashrc   # bash
+echo 'eval "$(cswap completion zsh)"'  >> ~/.zshrc    # zsh
+```
+
+Open a new terminal afterwards.
+
 ## Quick start
 
 You do this **once** per account:
@@ -159,8 +171,10 @@ With three or more accounts, `cswap use` shows a menu (pick by number or name, E
 | `cswap use` | **Two** saved accounts: flip to the other one. **More**: pick from a menu |
 | `cswap use -` | Go back to the previous account (like `cd -`) |
 | `cswap list` | List saved accounts, ★ = active, with how long each login stays valid (alias: `ls`) |
-| `cswap status` | Show the active account and its plan, and whether Claude is running (alias: `current`) |
+| `cswap status` | Show the active account and its plan, and whether Claude is running (aliases: `current`, `whoami`) |
 | `cswap sync` | Store the current login in its saved account right now (normally automatic) |
+| `cswap list --names` | Only the nicknames, one per line (for scripts) |
+| `cswap completion bash\|zsh` | Print a tab-completion script (see [Tab completion](#tab-completion)) |
 | `cswap rename <old> <new>` | Rename a saved account, active or not (alias: `mv`) |
 | `cswap remove <nickname>` | Delete a saved account; the live login is not touched (aliases: `rm`, `delete`) |
 | `cswap undo` | Go back to the login that was active before the last switch (run it twice to toggle) |

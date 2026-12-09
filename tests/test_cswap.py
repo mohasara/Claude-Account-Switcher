@@ -353,6 +353,34 @@ def main():
         finally:
             shutil.rmtree(f.home, ignore_errors=True)
 
+        print("linux conventions")
+        r = e.run("list", "--names")
+        names = r.stdout.split()
+        check(r.returncode == 0 and "home" in names and "work" in names and "NAME" not in r.stdout,
+              "list --names prints plain nicknames")
+        check(r.stderr == "", "list --names prints nothing else")
+        check(e.run("whoami").returncode == 0, "whoami alias works")
+        for sh in ("bash", "zsh"):
+            r = e.run("completion", sh)
+            check(r.returncode == 0 and "complete -F _cswap cswap" in r.stdout, "completion %s prints a script" % sh)
+        if shutil.which("bash"):
+            script = os.path.join(e.home, "comp.sh")
+            with open(script, "w") as f:
+                f.write(e.run("completion", "bash").stdout)
+            bindir = os.path.join(e.home, "shim")
+            os.makedirs(bindir, exist_ok=True)
+            with open(os.path.join(bindir, "cswap"), "w") as f:
+                f.write("#!/bin/sh\nexec %s %s \"$@\"\n" % (sys.executable, CSWAP))
+            os.chmod(os.path.join(bindir, "cswap"), 0o755)
+            probe = ('source %s; COMP_WORDS=(cswap use ""); COMP_CWORD=2; _cswap; echo "${COMPREPLY[@]}"; '
+                     'COMP_WORDS=(cswap sw); COMP_CWORD=1; _cswap; echo "${COMPREPLY[@]}"' % script)
+            r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True,
+                               env={"HOME": e.home, "PATH": bindir + ":/usr/bin:/bin", "CSWAP_PROC_ROOT": e.proc})
+            lines = r.stdout.splitlines()
+            check(len(lines) == 2 and "home" in lines[0].split() and "-" in lines[0].split(),
+                  "bash completion offers nicknames and '-' after 'use'")
+            check(len(lines) == 2 and lines[1].split() == ["switch"], "bash completion completes commands")
+
         print("help / install")
         check(e.run("help").returncode == 0 and "quick start" in ALL_OUTPUT[-1], "help")
         check(e.run("use", "-h").returncode == 0, "use -h")
