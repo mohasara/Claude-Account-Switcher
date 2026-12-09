@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.5.0 — 2026-12-09
+
+- **Account menu.** With three or more saved accounts, `cswap use` without a nickname shows a numbered menu (pick by number or name; Enter cancels). It's also used when the active login isn't one of your two saved accounts. Scripts without a terminal still get a clear error instead of a prompt.
+- **`cswap use -`** goes back to the previous account, like `cd -` / `kubectx -`.
+
 ## v1.4.0 — 2026-12-09
 
 - **`cswap use` without a nickname** switches to the other account when you have exactly two saved accounts (`cswap switch` works too). With more accounts, or when the active login isn't one of the two, it asks you to name the account instead of guessing.

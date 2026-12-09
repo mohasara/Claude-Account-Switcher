@@ -79,6 +79,20 @@ class Env:
         ALL_OUTPUT.append(r.stdout + r.stderr)
         return r
 
+    def run_tty(self, args, typed):
+        """Run cswap with a real terminal on stdin (for the interactive menu)."""
+        import pty
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "CSWAP_PROC_ROOT": self.proc, "NO_COLOR": "1"}
+        master, slave = pty.openpty()
+        proc = subprocess.Popen([sys.executable, CSWAP] + list(args), env=env, stdin=slave,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        os.close(slave)
+        os.write(master, typed.encode())
+        out, err = proc.communicate(timeout=30)
+        os.close(master)
+        ALL_OUTPUT.append(out + err)
+        return proc.returncode, out, err
+
     def fake_claude(self, running):
         d = os.path.join(self.proc, "4242")
         if running:
@@ -301,6 +315,24 @@ def main():
             check(r.returncode != 0 and "you have 3" in r.stderr and "one, three, two" in r.stderr,
                   "toggle with three accounts asks which one")
             check(f.run("use", "one").returncode == 0, "named use still works with three accounts")
+
+            code, out, err = f.run_tty(["use"], "3\n")  # menu: one, three, two -> 3 = two
+            check(code == 0 and "Switch to which account?" in out and f.read(f.cfg)["oauthAccount"] == aB,
+                  "menu with three accounts, pick by number")
+            code, out, err = f.run_tty(["use"], "three\n")
+            check(code == 0 and f.read(f.cfg)["oauthAccount"]["emailAddress"] == "cat@example.com",
+                  "menu, pick by name")
+            code, out, err = f.run_tty(["use"], "\n")
+            check(code != 0 and "cancelled" in err and f.read(f.cfg)["oauthAccount"]["emailAddress"] == "cat@example.com",
+                  "menu, Enter cancels without switching")
+            code, out, err = f.run_tty(["use"], "9\n")
+            check(code != 0 and "not one of the choices" in err, "menu, invalid choice refused")
+
+            r = f.run("use", "-")
+            check(r.returncode == 0 and f.read(f.cfg)["oauthAccount"] == aB, "use - goes back to the previous account")
+            r = f.run("use", "-")
+            check(r.returncode == 0 and f.read(f.cfg)["oauthAccount"]["emailAddress"] == "cat@example.com",
+                  "use - again toggles back")
         finally:
             shutil.rmtree(f.home, ignore_errors=True)
 

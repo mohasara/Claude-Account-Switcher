@@ -30,7 +30,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
@@ -601,23 +601,48 @@ def cmd_save(args):
 
 
 def pick_other_account(live, profiles):
-    """`cswap use` with no nickname: with exactly two saved accounts, pick the one not active now."""
+    """`cswap use` with no nickname (same idea as `gh auth switch`):
+    exactly two saved accounts and one is active -> the other one; otherwise, in a terminal,
+    a numbered menu; otherwise (scripts, pipes) an error asking for the nickname."""
     names = list(profiles)
     if len(names) < 2:
         die("`cswap use` without a nickname needs two saved accounts (you have %d).\n"
             "  Save another: in Claude run /login with it, exit, then: cswap save <nickname>" % len(names))
+    current = find_by_ident(profiles, live.ident) if live.logged_in and live.consistent else None
+    if len(names) == 2 and current is not None:
+        return names[1] if names[0] == current else names[0]
+    if sys.stdin.isatty():
+        return menu(names, profiles, current)
     if len(names) > 2:
         die("you have %d saved accounts, so say which one: cswap use <nickname>\n  Saved: %s"
             % (len(names), ", ".join(names)))
-    current = find_by_ident(profiles, live.ident) if live.logged_in and live.consistent else None
-    if current is None:
-        die("the account logged in now isn't one of your two saved accounts, so cswap can't tell\n"
-            "  which is 'the other'. Say which one: cswap use <nickname>  (saved: %s)" % ", ".join(names))
-    return names[1] if names[0] == current else names[0]
+    die("the account logged in now isn't one of your two saved accounts, so cswap can't tell\n"
+        "  which is 'the other'. Say which one: cswap use <nickname>  (saved: %s)" % ", ".join(names))
+
+
+def menu(names, profiles, current):
+    info("Switch to which account?")
+    for i, n in enumerate(names, 1):
+        p = profiles[n]
+        info("  %d) %s%s  %s  [%s]" % (i, n, _c("32", " ★") if n == current else "",
+                                     email_of(p.get(ACCOUNT_KEY)), plan_of(p.get(TOKEN_KEY), p.get(ACCOUNT_KEY))))
+    try:
+        ans = input("Number or name (Enter = cancel): ").strip()
+    except EOFError:
+        ans = ""
+    if not ans:
+        die("cancelled; nothing was switched")
+    if ans.isdigit() and 1 <= int(ans) <= len(names):
+        return names[int(ans) - 1]
+    if ans in names:
+        return ans
+    die("'%s' is not one of the choices; nothing was switched" % ans)
 
 
 def cmd_use(args):
     name = args.nickname
+    if name == "-":  # like `cd -` / `kubectx -`: back to the previous account
+        return cmd_undo(args)
     if name is not None:
         check_name(name)
     with Lock():
@@ -653,7 +678,7 @@ def cmd_undo(args):
     with Lock():
         b = read_private_json(backup_path())
         if not isinstance(b, dict) or not isinstance(b.get(TOKEN_KEY), dict):
-            die("nothing to undo yet")
+            die("there is no previous account yet (it's remembered after your first switch)")
         profiles = load_profiles()
         live = Live()
         if live.logged_in:
@@ -830,7 +855,8 @@ quick start:
   3. To switch later: exit every Claude session, then:
        cswap use work        (or: cswap use personal)
        claude
-     With exactly two saved accounts, just `cswap use` switches to the other one.
+     With two saved accounts, just `cswap use` flips to the other one; with more, it shows a
+     menu. `cswap use -` goes back to the previous account.
 
 notes:
   * Sessions, history, settings and connector logins are shared by all accounts.
@@ -860,10 +886,11 @@ def build_parser():
     sp.add_argument("-f", "--force", action="store_true",
                     help="overwrite a nickname that holds a different account")
 
-    sp = add("use", "switch to a saved account (exit Claude first); with exactly two saved "
-                    "accounts, `cswap use` alone switches to the other one", cmd_use, ["switch"])
+    sp = add("use", "switch to a saved account (exit Claude first). Without a nickname: flips to "
+                    "the other account if you have two, otherwise shows a menu. `cswap use -` goes "
+                    "back to the previous account.", cmd_use, ["switch"])
     sp.add_argument("nickname", nargs="?",
-                    help="account to switch to (optional when you have exactly two saved accounts)")
+                    help="account to switch to; '-' = previous account; leave out to flip/choose")
     sp.add_argument("-f", "--force", action="store_true",
                     help="skip safety checks (Claude running, current login unsaved)")
 
