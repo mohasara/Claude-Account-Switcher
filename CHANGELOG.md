@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.0 — 2026-12-09
+
+- **Automatic saving.** Every `cswap` command (`list`, `status`, `use` …) now stores the current login in its saved account by itself. After renewing a login with `/login` there's nothing more to do: `cswap list` shows the new end date right away. It only ever updates an account you already saved, never Claude's own files, and skips the update if Claude's login files disagree.
+- New `cswap sync` command to do it explicitly.
+
 ## v1.2.0 — 2026-12-09
 
 - **Login end dates.** Claude logins end on a fixed date, and using Claude does not extend them (per the official docs). `cswap list` now shows when each login ends, warns 5 days ahead, and prints exact renew steps. Switching to an ended login is allowed, with instructions to renew it.

@@ -59,7 +59,7 @@ If you use more than one Claude account in Claude Code (for example a personal o
 - 👥 **Any number of accounts**, each with your own nickname (`work`, `personal`, `client-x` …)
 - ⚡ **One command to switch**: `cswap use work`
 - 🗂️ **Everything else stays shared**: sessions, history, `CLAUDE.md`, settings, MCP/connector logins
-- 🔄 **Keeps saved logins up to date**: Claude refreshes its tokens as you work, and cswap saves the newest copy each time you switch away
+- 🔄 **Saves new logins by itself**: when Claude refreshes its tokens or you renew a login with `/login`, cswap stores the newest copy automatically, on every `cswap` command
 - ⏰ **Shows when each login ends** and tells you how to renew it before it does
 - 🏷️ **Current plan names**: Pro, Max, Ultra, as Claude reports them
 - 🛡️ **Safe by design**: atomic writes, refuses to run while Claude is open, private file permissions, never prints a token
@@ -128,9 +128,6 @@ cswap save personal
 # 2. Start Claude, type /login, sign in with your second account, exit Claude, then:
 cswap save work
 
-# Tip: always `cswap save` the current account right BEFORE you /login to another one,
-#      so its newest login is stored.
-
 # 3. (optional) more accounts: /login again → exit → cswap save <nickname>
 ```
 
@@ -152,7 +149,8 @@ claude
 | `cswap save <nickname>` | Save the account that is logged in now (alias: `add`) |
 | `cswap use <nickname>` | Switch to a saved account (alias: `switch`) |
 | `cswap list` | List saved accounts, ★ = active, with how long each login stays valid (alias: `ls`) |
-| `cswap status` | Show the active account, unsaved/stale warnings, and whether Claude is running |
+| `cswap status` | Show the active account and its plan, and whether Claude is running |
+| `cswap sync` | Store the current login in its saved account right now (normally automatic) |
 | `cswap remove <nickname>` | Delete a saved account; the live login is not touched (alias: `rm`) |
 | `cswap undo` | Go back to the login that was active before the last switch (run it twice to toggle) |
 | `cswap install` | Copy cswap to `~/.local/bin` |
@@ -247,8 +245,9 @@ To renew one (it works even after it has ended):
 ```bash
 cswap use work      # switch to it (exit Claude first)
 claude              # then type /login and sign in with that SAME account, then exit
-cswap save work     # store the new login under the same nickname
 ```
+
+That's all. cswap notices the new login and stores it under the same nickname automatically, the next time you run any `cswap` command (for example `cswap list`, which then shows the new end date).
 </details>
 
 <details>
@@ -260,7 +259,7 @@ No. They're stored separately from the login and stay exactly as they are. Both 
 <details>
 <summary><b>I logged in with <code>/login</code> manually instead of <code>cswap use</code>. Is that a problem?</b></summary>
 
-Mostly fine. The account you `/login`'d **into** is handled: if it's saved, cswap refreshes its copy on the next switch, and if it's new, `cswap status` reminds you to save it. The account you **left** may be a problem: its newest token wasn't saved, so its saved copy may be out of date and need one fresh `/login` + `cswap save`. To avoid this, run `cswap save <nickname>` (or just use `cswap use`) before a manual `/login`.
+Mostly fine. If you `/login` into an account that's already saved, cswap stores the new login automatically the next time you run any `cswap` command. If it's a new account, `cswap status` reminds you to give it a nickname with `cswap save`. The only catch: the account you **left** may not have its very newest tokens stored. Running any `cswap` command (for example `cswap list`) before a manual `/login` avoids that, and `cswap use` always does it for you.
 </details>
 
 <details>

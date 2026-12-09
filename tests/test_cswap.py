@@ -168,10 +168,38 @@ def main():
         e.run("save", "old")
         e.login("bob")
         r = e.run("list")
-        check("'old' has ended" in r.stderr and "cswap save old" in r.stderr, "list shows renew hint for ended login")
+        check("'old' has ended" in r.stderr and "automatically" in r.stderr, "list shows renew hint for ended login")
         r = e.run("use", "old")
         check(r.returncode == 0 and "has ended" in r.stderr and "/login" in r.stderr,
               "switching to an ended login works and explains how to renew")
+        e.login("bob")
+
+        print("automatic save after renewal")
+        r = e.run("use", "old")  # switch to the ended login ('dave')...
+        tokD, accD = e.login("dave", days=30)  # ...then a fresh /login with the same account
+        r = e.run("list")
+        old_pf = os.path.join(e.store, "profiles", "old.json")
+        check(e.read(old_pf)["claudeAiOauth"] == tokD, "list stored the renewed login automatically")
+        check("stored the new login of 'old'" in r.stdout, "list tells you the renewed login was stored")
+        check("has ended" not in r.stderr, "no renew warning after renewal")
+        r = e.run("list")
+        check("stored the new login" not in r.stdout, "no message when nothing changed")
+        c = e.read(e.creds)
+        c["claudeAiOauth"]["accessToken"] = "FAKE-REFRESHED-ACCESS-dave"  # routine token refresh
+        SECRETS.append("FAKE-REFRESHED-ACCESS-dave")
+        e.write(e.creds, c)
+        r = e.run("status")
+        check(e.read(old_pf)["claudeAiOauth"]["accessToken"] == "FAKE-REFRESHED-ACCESS-dave",
+              "status stores routine token refreshes too")
+        check("stored the new login" not in r.stdout, "routine refresh is saved silently")
+        r = e.run("sync")
+        check(r.returncode == 0 and "up to date" in r.stdout, "sync command works")
+        n_profiles = len(os.listdir(os.path.join(e.store, "profiles")))
+        e.login("erin")  # a brand-new account is never saved silently
+        r = e.run("sync")
+        check(r.returncode != 0 and "not saved" in r.stderr, "sync refuses an unsaved account")
+        e.run("list")
+        check(len(os.listdir(os.path.join(e.store, "profiles"))) == n_profiles, "list never creates profiles")
         e.login("bob")
 
         print("file safety")
@@ -204,6 +232,8 @@ def main():
         r = e.run("use", "home")
         check(r.returncode != 0 and "disagree" in r.stderr, "use refuses when files disagree")
         check(e.run("save", "x").returncode != 0, "save refuses when files disagree")
+        e.run("list")
+        e.run("status")
         check(e.read(pf) == before_work, "no profile was overwritten by a mixed-up login")
         e.login("bob")
 
