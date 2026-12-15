@@ -30,12 +30,13 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 CSWAP_MARKER = "cswap-claude-account-switcher"  # used by install/uninstall to recognise this file
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 TOKEN_KEY = "claudeAiOauth"
 ACCOUNT_KEY = "oauthAccount"
 SOON_DAYS = 5
+RENEWAL_MIN_MS = 6 * 3600 * 1000  # end date must move this much to count as a renewed login
 
 
 # ----------------------------------------------------------------------------- output
@@ -457,8 +458,11 @@ def sync_live_into_profile(live, profiles):
         newp = make_profile(name, live.token, live.account or p.get(ACCOUNT_KEY))
         write_private_json(profile_path(name), newp)
         profiles[name] = newp
-        if live.token.get("refreshTokenExpiresAt") != old_end:
-            # a new login (e.g. renewed with /login), not just a routine token refresh
+        new_end = live.token.get("refreshTokenExpiresAt")
+        if (isinstance(new_end, (int, float)) and isinstance(old_end, (int, float))
+                and new_end - old_end > RENEWAL_MIN_MS):
+            # a new login (renewed with /login) moves the end date by days; a routine token
+            # refresh only nudges it by a second or so, and is saved silently
             ok("stored the new login of '%s' (ends in %s)" % (name, fmt_days(days_left(live.token))))
     return name
 

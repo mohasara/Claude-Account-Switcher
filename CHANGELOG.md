@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.7.1 — 2026-12-15
+
+- Verified with real accounts: switching between two Claude subscriptions works, and Claude Code reports the switched-to account with no login prompt.
+- Fix: a routine token refresh (which nudges the login's end date by about a second) is no longer announced as "stored the new login". Only a real renewal, where the end date moves by hours or days, is reported. Both are still saved.
+
 ## v1.7.0 — 2026-12-09
 
 - **`cswap install` offers tab completion.** It asks first (y/N), or you can pass `--completion` / `--no-completion`.

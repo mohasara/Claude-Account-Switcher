@@ -202,6 +202,7 @@ def main():
         check("stored the new login" not in r.stdout, "no message when nothing changed")
         c = e.read(e.creds)
         c["claudeAiOauth"]["accessToken"] = "FAKE-REFRESHED-ACCESS-dave"  # routine token refresh
+        c["claudeAiOauth"]["refreshTokenExpiresAt"] -= 1300  # real refreshes nudge the end date ~1s
         SECRETS.append("FAKE-REFRESHED-ACCESS-dave")
         e.write(e.creds, c)
         r = e.run("status")

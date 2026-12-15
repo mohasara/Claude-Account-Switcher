@@ -25,7 +25,7 @@ $ cswap use work
 ✔ switched to 'work' (me@company.com, Ultra). Now start Claude: claude
 ```
 
-> **Status: early release.** It's covered by an automated test suite (fake accounts, fake home folder). Testing on real accounts is in progress. If something doesn't work for you, `cswap undo` or a normal `/login` always gets you back. Please [open an issue](https://github.com/mohasara/Claude-Account-Switcher/issues).
+> **Tested** with real Claude accounts on Linux, and by an automated test suite on Python 3.8–3.14. If something doesn't work for you, `cswap use -` or a normal `/login` always gets you back. Please [open an issue](https://github.com/mohasara/Claude-Account-Switcher/issues).
 
 ---
 
